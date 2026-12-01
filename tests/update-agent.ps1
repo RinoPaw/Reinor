@@ -3,8 +3,8 @@ $script = Join-Path (Split-Path $PSScriptRoot -Parent) 'deploy\update-agent.ps1'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('reinor-updater-tests-' + [guid]::NewGuid().ToString('N'))
 try {
     New-Item -ItemType Directory -Path (Join-Path $root 'updates') -Force | Out-Null
-    $target = Join-Path $root 'rinomesh-agent-join.exe'
-    $stage = Join-Path $root 'updates\rinomesh-agent-join.exe'
+    $target = Join-Path $root 'reinor-agent-join.exe'
+    $stage = Join-Path $root 'updates\reinor-agent-join.exe'
     $original = [Text.Encoding]::ASCII.GetBytes('currently-installed-agent')
     $candidate = [Text.Encoding]::ASCII.GetBytes('new-version-agent')
     [IO.File]::WriteAllBytes($target, $original)

@@ -1,4 +1,4 @@
-# RinoMesh · 多账号、设备申请与 Gateway 失陷隔离设计
+# Reinor · 多账号、设备申请与 Gateway 失陷隔离设计
 
 状态：架构决策草案，2026-10-29。**未部署新的账号或端到端验签功能。** 此设计优先于继续对现有匿名公共 MCP 添加写操作。
 
@@ -46,7 +46,7 @@
 每条命令的签名覆盖一份确定性编码的信封，至少包括：
 `protocol_version`、`gateway_id`、`account_id`、`device_id`、`task_id`、`command_bytes`（含 shell/执行类型）、`created_at`、`expires_at`、`nonce`、`authorization_key_id`，以及如有使用的 `session_id`。
 
-- 签名前进行确定性序列化与域分离（例如 `RinoMesh/v1/execute\x00`）。无有效签名绝不调用 `os/exec`。公钥必须来自从机本地信任存储，不能由请求消息自行指定可信身份。
+- 签名前进行确定性序列化与域分离（例如 `Reinor/v1/execute\x00`）。无有效签名绝不调用 `os/exec`。公钥必须来自从机本地信任存储，不能由请求消息自行指定可信身份。
 - 从机本地校验账号、设备、Gateway 身份绑定、签名、用途、过期时间及 nonce；持续保存已接受的 task IDs 或单调序列，防止 Gateway 在重连/重启后重放旧命令。
 - 端到端签名仅保证授权和完整性；Gateway 仍可拦截、延迟、丢弃消息，也可能读取未加密命令和输出。要保护命令/输出内容的机密性，另加 Agent 与可信客户端之间的端到端加密。
 - 所有 Agent 更新必须走有可信签名验证的发布流程；不能允许 Gateway 远程无条件替换 Agent 二进制，否则可以通过“更新”移除验签逻辑。

@@ -4,15 +4,15 @@ This phase deliberately **does not auto-download or auto-install releases**. The
 
 ## Windows Agent
 
-The active Agent is currently `%LOCALAPPDATA%\RinoMesh\rinomesh-agent-join.exe`, connected as `rino-pc-joined`, with its approved enrollment in `joined-rino-pc-joined.json` and its existing `Reinor-Agent` scheduled task.
+The active Agent is currently `%LOCALAPPDATA%\Reinor\reinor-agent-join.exe`, connected as `rino-pc-joined`, with its approved enrollment in `joined-rino-pc-joined.json` and its existing `Reinor-Agent` scheduled task.
 
 1. Build and obtain a reviewed `cmd/agent` Windows executable using the repository CI workflow. Independently record the release asset's **SHA-256** from the trusted build.
-2. Place the executable at `%LOCALAPPDATA%\RinoMesh\updates\rinomesh-agent-join.exe`. Place `deploy/update-agent.ps1` in a stable location (for example `%LOCALAPPDATA%\RinoMesh\updates\update-agent.ps1`). Existing credentials and the active binary stay untouched at this stage.
+2. Place the executable at `%LOCALAPPDATA%\Reinor\updates\reinor-agent-join.exe`. Place `deploy/update-agent.ps1` in a stable location (for example `%LOCALAPPDATA%\Reinor\updates\update-agent.ps1`). Existing credentials and the active binary stay untouched at this stage.
 3. Validate from an authorized PowerShell session:
 
    ```powershell
    $expected = '<the verified 64-character SHA256>'
-   & "$env:LOCALAPPDATA\RinoMesh\updates\update-agent.ps1" -Sha256 $expected -DryRun
+   & "$env:LOCALAPPDATA\Reinor\updates\update-agent.ps1" -Sha256 $expected -DryRun
    ```
 
 4. Use the existing **authenticated MCP `execute_command` tool** with `device_id=rino-pc-joined` to launch the updater *detached*. In the command below, replace the digest literal with the expected hash:
@@ -21,14 +21,14 @@ The active Agent is currently `%LOCALAPPDATA%\RinoMesh\rinomesh-agent-join.exe`,
    $hash = '<the verified 64-character SHA256>'
    Start-Process -FilePath 'powershell.exe' -ArgumentList @(
        '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',
-       '-File', ('"' + "$env:LOCALAPPDATA\RinoMesh\updates\update-agent.ps1" + '"'),
+       '-File', ('"' + "$env:LOCALAPPDATA\Reinor\updates\update-agent.ps1" + '"'),
        '-Sha256', $hash, '-Device','rino-pc-joined'
    ) -WindowStyle Hidden
    'UPDATE_PROCESS_LAUNCHED'
    ```
 
    The launcher returns first; the updater delays several seconds so the MCP acknowledgement can be delivered. It copies and validates the staged binary again, stops only processes whose executable path matches the installed Agent, keeps a dated backup, and activates the new binary through the existing `Reinor-Agent` scheduled task. It looks for a **fresh** `connected to gateway device=rino-pc-joined` log message and a running Agent process within 60 seconds.
-5. Inspect `%LOCALAPPDATA%\RinoMesh\updates\update-history.log`. A `healthy` entry and confirmed MCP device online status indicate success. On a failed health check, the updater attempts to stop the replacement, restore the backed-up binary and restart the previous Agent. Investigate any `rollback_unverified` / `rollback_error` entry over the independent SSH route.
+5. Inspect `%LOCALAPPDATA%\Reinor\updates\update-history.log`. A `healthy` entry and confirmed MCP device online status indicate success. On a failed health check, the updater attempts to stop the replacement, restore the backed-up binary and restart the previous Agent. Investigate any `rollback_unverified` / `rollback_error` entry over the independent SSH route.
 
 The updater only validates **integrity** against the supplied SHA-256. The operator must ensure the digest comes from a trusted source. A hash copied from the same untrusted download gives no authenticity guarantee. Keep the updates directory private to the device owner. The update script currently trusts the existing Agent scheduled task and logfile. It does not provide a signed release channel or long-term end-to-end functional attestation.
 
@@ -36,7 +36,7 @@ The manual administrator SSH maintenance channel through `rino-tx` stays indepen
 
 ## Linux Gateway
 
-The Gateway runs as `rinomesh-gateway.service` with binary `/opt/rinomesh-control/bin/rinomesh-gateway`. For a reviewed Linux build, stage `/opt/rinomesh-control/updates/rinomesh-gateway` and record its verified SHA-256. Run as an authorized administrator:
+The Gateway runs as `reinor-gateway.service` with binary `/opt/reinor-control/bin/reinor-gateway`. For a reviewed Linux build, stage `/opt/reinor-control/updates/reinor-gateway` and record its verified SHA-256. Run as an authorized administrator:
 
 ```bash
 sudo bash deploy/update-gateway.sh --sha256 '64_CHARACTER_SHA256' --dry-run

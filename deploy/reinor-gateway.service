@@ -1,16 +1,16 @@
 [Unit]
-Description=RinoMesh Gateway (WSS + single authenticated MCP)
+Description=Reinor Gateway (WSS + single authenticated MCP)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=rinomesh-mcp
-Group=rinomesh-mcp
-WorkingDirectory=/opt/rinomesh-control/mvp
-Environment=RINOMESH_AGENT_TOKEN_FILE=/etc/rinomesh/agent.token
-Environment=RINOMESH_CONTROL_TOKEN_FILE=/etc/rinomesh/control.token
-ExecStart=/opt/rinomesh-control/bin/rinomesh-gateway
+User=reinor-mcp
+Group=reinor-mcp
+WorkingDirectory=/opt/reinor-control/mvp
+Environment=REINOR_AGENT_TOKEN_FILE=/etc/reinor/agent.token
+Environment=REINOR_CONTROL_TOKEN_FILE=/etc/reinor/control.token
+ExecStart=/opt/reinor-control/bin/reinor-gateway
 Restart=on-failure
 RestartSec=4s
 NoNewPrivileges=true

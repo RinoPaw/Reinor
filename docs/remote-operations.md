@@ -1,6 +1,6 @@
-# Remote operations (Reinor / RinoMesh)
+# Remote operations
 
-This document records the **currently deployed** remote-access environment as of 2026-10-29. Reinor is the device-control project; the existing deployed mesh and gateway still use RinoMesh names for compatibility.
+Historical access architecture recorded on 2026-10-29. Names and paths below use the intended Reinor layout; verify live deployment before running commands.
 
 ## Access architecture
 
@@ -16,12 +16,12 @@ This document records the **currently deployed** remote-access environment as of
 ## Auto-start and runtime
 
 - Windows services `sshd` and `Yggdrasil` are both `Automatic`. Their configured SCM failure actions restart them after 10 s, 30 s and 60 s, with a 1-day counter reset. These actions apply to service failures and do not prove full cold-boot readiness.
-- Windows Yggdrasil executable/config: `C:\ProgramData\RinoMesh\yggdrasil.exe`, `C:\ProgramData\RinoMesh\config.json`. Local Yggdrasil Admin API: `tcp://127.0.0.1:19091`.
+- Windows Yggdrasil executable/config: `C:\ProgramData\Reinor\yggdrasil.exe`, `C:\ProgramData\Reinor\config.json`. Local Yggdrasil Admin API: `tcp://127.0.0.1:19091`.
 - Windows `InterfacePeers["Wi-Fi"]` pins the router's link-local TLS peer at `[fe80::3a02:e3ff:fe02:32fc]:38459` **with its Yggdrasil public key**. The router's `br-lan` multicast listener now has fixed port `38459`, and the router configuration authorizes the Windows node's public key.
-- Router Yggdrasil config: `/etc/rinomesh/yggdrasil.json`. A backup with name `before-port-fixed-20261029` and another `before-pc-allow-20261029` were created before adjustments.
-- Windows Yggdrasil pre-change backup: `C:\ProgramData\RinoMesh\config.json.before-lan-persist-20261029-233015`.
-- A router Yggdrasil service restart was tested successfully. A **Windows Yggdrasil service restart** was tested using a SYSTEM scheduled task with local config rollback, and both cloud and LAN peers came back automatically. Log: `C:\ProgramData\RinoMesh\reinor-ygg-service-verify.log`. The one-off scheduled task was removed after a passing test. **A full Windows reboot and a simultaneous power-loss recovery have not been tested.**
-- The regular (unprivileged) Reinor Agent is `%LOCALAPPDATA%\RinoMesh\rinomesh-agent-join.exe join --device rino-pc-joined`. Its startup script is `%LOCALAPPDATA%\RinoMesh\start-agent.ps1`, launched by scheduled task `Reinor-Agent` in the interactive `rino` account. It starts on logon and has periodic recovery checks; it avoids inheriting dead localhost proxy settings. Its process may be unavailable when nobody is logged in, but the **independent administrative SSH channel** uses the auto-start services above and does not depend on the Agent.
+- Router Yggdrasil config: `/etc/reinor/yggdrasil.json`. A backup with name `before-port-fixed-20261029` and another `before-pc-allow-20261029` were created before adjustments.
+- Windows Yggdrasil pre-change backup: `C:\ProgramData\Reinor\config.json.before-lan-persist-20261029-233015`.
+- A router Yggdrasil service restart was tested successfully. A **Windows Yggdrasil service restart** was tested using a SYSTEM scheduled task with local config rollback, and both cloud and LAN peers came back automatically. Log: `C:\ProgramData\Reinor\reinor-ygg-service-verify.log`. The one-off scheduled task was removed after a passing test. **A full Windows reboot and a simultaneous power-loss recovery have not been tested.**
+- The regular (unprivileged) Reinor Agent is `%LOCALAPPDATA%\Reinor\reinor-agent-join.exe join --device rino-pc-joined`. Its startup script is `%LOCALAPPDATA%\Reinor\start-agent.ps1`, launched by scheduled task `Reinor-Agent` in the interactive `rino` account. It starts on logon and has periodic recovery checks; it avoids inheriting dead localhost proxy settings. Its process may be unavailable when nobody is logged in, but the **independent administrative SSH channel** uses the auto-start services above and does not depend on the Agent.
 - The Agent connects to `https://xuhuaai.top/agent/ws`; the public MCP endpoint is `https://xuhuaai.top/mcp`. Avoid modifying existing runtime endpoints before validating compatibility.
 
 ## Safe checks
@@ -43,7 +43,7 @@ Linux cloud:
 tail /home/ubuntu/reinor-ops/maintenance-audit.log
 ```
 
-On the OpenWrt router, use `/usr/bin/rinomesh-yggdrasilctl -endpoint=unix:///tmp/rinomesh.sock getPeers` and `getMulticastInterfaces`.
+On the OpenWrt router, use `/usr/bin/reinor-yggdrasilctl -endpoint=unix:///tmp/reinor.sock getPeers` and `getMulticastInterfaces`.
 
 ## Revocation and recovery
 

@@ -54,7 +54,7 @@ func joinFile(device string) (string, error) {
 		}
 		base = filepath.Join(base, ".config")
 	}
-	dir := "RinoMesh"
+	dir := "Reinor"
 	if runtime.GOOS == "windows" {
 		dir = "Reinor"
 	}

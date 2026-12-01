@@ -1,4 +1,4 @@
-# RinoMesh · ChatGPT OAuth 接入（2026-10-29）
+# Reinor · ChatGPT OAuth 接入（2026-10-29）
 
 ## 目标
 
@@ -20,14 +20,14 @@ ChatGPT **只填写一个 MCP 服务器 URL**：
 
 已编译和测试的候选版本，以及配套 Nginx 配置与可回滚脚本，已经放在 `rino-tx`：
 
-- `/home/ubuntu/rinomesh-gateway-oauth`
-- `/home/ubuntu/rinomesh-mcp.conf.stage`
-- `/home/ubuntu/activate-rinomesh-oauth.sh`
+- `/home/ubuntu/reinor-gateway-oauth`
+- `/home/ubuntu/reinor-mcp.conf.stage`
+- `/home/ubuntu/activate-reinor-oauth.sh`
 
 需要在腾讯云本地以有管理员权限的 Shell 执行一次：
 
 ```bash
-sudo bash /home/ubuntu/activate-rinomesh-oauth.sh
+sudo bash /home/ubuntu/activate-reinor-oauth.sh
 ```
 
 该脚本保存现有 Gateway 可执行文件及 Nginx 配置备份，先验证 Nginx，再用原子重命名替换 Gateway 可执行文件，重启 Gateway 并等候健康检查，最后热重载 Nginx。如果失败则回滚，避免覆盖运行中的可执行文件引发 `Text file busy`。
@@ -39,7 +39,7 @@ sudo bash /home/ubuntu/activate-rinomesh-oauth.sh
 1. 自定义 MCP 服务器 URL：`https://xuhuaai.top/mcp`。
 2. 身份验证：**OAuth**。
 3. 客户端注册方式如有选项，请选择 **Dynamic Client Registration (DCR)**；无需手工填写 Client ID / Client Secret。
-4. 第一次登录会打开 `https://xuhuaai.top/authorize`，在这里输入腾讯云 `~/.config/rinomesh/control.token` 文件里的值，授权后自动返回 ChatGPT。令牌只在网页授权表单输入，别贴到聊天里。
+4. 第一次登录会打开 `https://xuhuaai.top/authorize`，在这里输入腾讯云 `~/.config/reinor/control.token` 文件里的值，授权后自动返回 ChatGPT。令牌只在网页授权表单输入，别贴到聊天里。
 5. 接入完成后在 ChatGPT 调用 `list_join_requests`、`approve_join_request`、`list_devices` 和 `execute_command` 验收。
 
 ChatGPT 对 OAuth 的资源发现、DCR、PKCE、回调 URL 以及 `resource` 参数有明确规范；Gateway 访问令牌的 audience 固定为 `https://xuhuaai.top/mcp`。
@@ -66,9 +66,9 @@ curl https://xuhuaai.top/.well-known/oauth-authorization-server
 更新后需要重新编译部署：
 
 ```sh
-cd /home/ubuntu/rinomesh-mvp-work
-/opt/go/bin/go build -trimpath -o /home/ubuntu/rinomesh-gateway-oauth ./cmd/gateway
-sudo bash /home/ubuntu/activate-rinomesh-oauth.sh
+cd /home/ubuntu/reinor-mvp-work
+/opt/go/bin/go build -trimpath -o /home/ubuntu/reinor-gateway-oauth ./cmd/gateway
+sudo bash /home/ubuntu/activate-reinor-oauth.sh
 ```
 
 Go 测试 `go test ./internal/oauthlocal ./cmd/gateway -count=1` 已通过。部署成功后重新创建 ChatGPT 自定义 MCP 连接，以读取新增的 issuer-identification 能力，再进行授权。
@@ -84,12 +84,12 @@ Go 测试 `go test ./internal/oauthlocal ./cmd/gateway -count=1` 已通过。部
 
 Go 实现位于 `internal/oauthlocal/oauthlocal.go`，测试位于 `internal/oauthlocal/oauthlocal_test.go`。
 
-2026-10-29 本地验证：`go test ./internal/oauthlocal ./cmd/gateway -count=1` 通过，Gateway 构建候选文件为 `/home/ubuntu/rinomesh-gateway-oauth`。正式 Gateway 切换前不会生效。
+2026-10-29 本地验证：`go test ./internal/oauthlocal ./cmd/gateway -count=1` 通过，Gateway 构建候选文件为 `/home/ubuntu/reinor-gateway-oauth`。正式 Gateway 切换前不会生效。
 
 部署仍使用：
 
 ```bash
-sudo bash /home/ubuntu/activate-rinomesh-oauth.sh
+sudo bash /home/ubuntu/activate-reinor-oauth.sh
 ```
 
 部署后请回到 ChatGPT **重新发起一个新的 OAuth 连接授权**，不要继续提交旧浏览器标签页的表单。Gateway 服务重启会清除旧授权码/临时授权请求。新页面若没有自动返回，就点击页面上的「返回 ChatGPT 完成连接」。
@@ -101,7 +101,7 @@ sudo bash /home/ubuntu/activate-rinomesh-oauth.sh
 
 Nginx 访问日志显示 ChatGPT `POST /token` HTTP 200，紧接着 `openai-mcp/1.0.0` 对 `POST /mcp` 收到 HTTP 403（响应正文 45 字节）。已定位为 Go MCP SDK 对回环地址的 Host 校验：`Forbidden: invalid Host header "xuhuaai.top"`（含末尾换行，恰好 45 字节）。Nginx 原配置 `proxy_set_header Host $host` 使后端在 `127.0.0.1:18889` 看到外部 Host，触发 SDK 拒绝。OAuth 验证正常。
 
-修复：公网 `/mcp` Nginx location 中使用 `proxy_set_header Host 127.0.0.1:18889;`，继续透传 OAuth `Authorization`。不关闭 SDK 的 localhost 校验，不修改 Gateway 或 OAuth 逻辑。新配置已写入腾讯云 `/home/ubuntu/rinomesh-mcp.conf.stage`，在云端执行一次：
+修复：公网 `/mcp` Nginx location 中使用 `proxy_set_header Host 127.0.0.1:18889;`，继续透传 OAuth `Authorization`。不关闭 SDK 的 localhost 校验，不修改 Gateway 或 OAuth 逻辑。新配置已写入腾讯云 `/home/ubuntu/reinor-mcp.conf.stage`，在云端执行一次：
 
 ```sh
 sudo bash /home/ubuntu/enable-single-mcp.sh
