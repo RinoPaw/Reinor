@@ -1,0 +1,16 @@
+[Unit]
+Description=Reinor Linux Agent (enrolled device)
+After=network-online.target reinor-gateway.service
+Wants=network-online.target reinor-gateway.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu
+ExecStart=/opt/reinor-control/bin/reinor-agent-linux join --gateway https://xuhuaai.top --device rino-tx
+Restart=always
+RestartSec=8
+
+[Install]
+WantedBy=multi-user.target

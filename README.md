@@ -31,7 +31,6 @@ Reinor is a standalone **Model Context Protocol (MCP)** application for managing
 - `internal/`: protocol framing, OAuth, registry and trust building blocks.
 - `proto/`: wire protocol.
 
-Some internal identifiers, persisted paths, service names, and default deployment URLs still use historical RinoMesh names so existing deployed clients keep working. These are **application compatibility details**, not a dependency on the retired Rino-Network repository. A later change can make the OAuth public origin configurable without changing the current deployment implicitly.
 
 ## Development
 
@@ -89,7 +88,7 @@ Keep live enrollment tickets, OAuth tokens, owner credentials and generated conf
 
 ## Migration notes
 
-The project was extracted from experiments/rinomesh-mvp in RinoPaw/Rino-Network and maintained as RinoPaw/Hexveil before being named Reinor. The active Go module path is github.com/RinoPaw/Reinor.
+The active Go module path is github.com/RinoPaw/Reinor.
 
 This source-only rename retains the existing deployed service names, config, credentials and enrolled-device state. Read docs/rename-compatibility.md before any deployment changes.
 The Linux Agent uses `/bin/sh -c` and has a systemd deployment documented in [docs/linux-agent.md](docs/linux-agent.md). The Windows Agent continues using PowerShell.

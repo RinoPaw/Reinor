@@ -49,7 +49,7 @@ chmod 700 "$HOME/.local/bin/reinor-agent-android-arm64"
 The Agent requests enrollment via `wss://xuhuaai.top/agent/ws` and prints a
 `join_...` request ID. **An operator must approve the precise device ID.**
 After approval, credentials are saved as
-`$HOME/.config/RinoMesh/joined-rino-marble.json` and used for reconnects.
+`$HOME/.config/Reinor/joined-rino-marble.json` and used for reconnects.
 
 Android executes commands with `/system/bin/sh -c`, in the **Termux user
 process context**. The Termux environment and PATH are inherited from the

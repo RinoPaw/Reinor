@@ -1,10 +1,10 @@
-# RinoMesh single-MCP and joined-device acceptance — 2026-10-29 (CST)
+# Reinor single-MCP and joined-device acceptance — 2026-10-29 (CST)
 
 This is a point-in-time, sanitized verification record. It supersedes the public-MCP and ChatGPT-integration status in `live-activation-2026-10-29.md`; it does not supersede the earlier router/Tailnet architecture.
 
 ## Verified deployment
 
-- On `rino-tx`, `rinomesh-gateway.service` and Nginx are active, and the Gateway listens on loopback `127.0.0.1:18889`. The Gateway systemd unit is enabled.
+- On `rino-tx`, `reinor-gateway.service` and Nginx are active, and the Gateway listens on loopback `127.0.0.1:18889`. The Gateway systemd unit is enabled.
 - The only publicly exposed **MCP server URL** is `https://xuhuaai.top/mcp`; its Nginx location forwards to the authenticated Gateway `/mcp` endpoint. Unauthenticated GET returned HTTP 401. Legacy MCP paths were verified removed from the running Gateway.
 - OAuth resource metadata at `/.well-known/oauth-protected-resource/mcp` returned HTTP 200. OAuth registration/authorization/token routes and `/agent/ws` remain separate protocol/agent endpoints, not extra public MCP servers.
 - The connected `RinoCommander` ChatGPT plugin successfully called `list_devices`, `list_join_requests`, and `execute_command` through its authorized connection.
@@ -13,8 +13,8 @@ This is a point-in-time, sanitized verification record. It supersedes the public
 
 - `rino-pc-joined` is online as a Windows device. The old `rino-pc` registry entry was offline at verification time.
 - The join registry contained one approved enrollment for `rino-pc-joined`, with two superseded earlier requests. These counts stayed unchanged after a client restart.
-- The Windows client uses `%LOCALAPPDATA%\RinoMesh\rinomesh-agent-join.exe join --device rino-pc-joined`, with its persisted enrollment under `%LOCALAPPDATA%\RinoMesh\joined-rino-pc-joined.json`. The credential file's reported inherited ACL granted access to the signed-in user, Administrators and SYSTEM.
-- Windows Startup shortcut `RinoMesh Agent.lnk` points to `start-agent.ps1`, which launches the joined Agent. Calling this launcher while the Agent was running preserved one process and the same PID. **Sign-in auto-start is configured, but an actual Windows sign-out/sign-in or reboot has not yet been tested.**
+- The Windows client uses `%LOCALAPPDATA%\Reinor\reinor-agent-join.exe join --device rino-pc-joined`, with its persisted enrollment under `%LOCALAPPDATA%\Reinor\joined-rino-pc-joined.json`. The credential file's reported inherited ACL granted access to the signed-in user, Administrators and SYSTEM.
+- Windows Startup shortcut `Reinor Agent.lnk` points to `start-agent.ps1`, which launches the joined Agent. Calling this launcher while the Agent was running preserved one process and the same PID. **Sign-in auto-start is configured, but an actual Windows sign-out/sign-in or reboot has not yet been tested.**
 
 ## End-to-end validation
 
@@ -40,7 +40,7 @@ This is a point-in-time, sanitized verification record. It supersedes the public
 
 ### Deployment-source consistency check
 
-- Synchronized the cleaned `cmd`, `internal`, and `proto` sources, plus Go module files, to the Gateway's actual working directory at `/opt/rinomesh-control/mvp`. Removed the obsolete OAuth package there as well.
+- Synchronized the cleaned `cmd`, `internal`, and `proto` sources, plus Go module files, to the Gateway's actual working directory at `/opt/reinor-control/mvp`. Removed the obsolete OAuth package there as well.
 - Ran `go test ./...` from that production working directory; all packages passed.
-- The active Nginx snippet directory now contains only `rinomesh-mcp.conf` for this service; older snippet copies were deleted after preserving the current single-entry configuration in a restricted backup directory.
+- The active Nginx snippet directory now contains only `reinor-mcp.conf` for this service; older snippet copies were deleted after preserving the current single-entry configuration in a restricted backup directory.
 - Final checks: the Gateway and Nginx services remained active, the sole MCP URL denied anonymous access (401), OAuth metadata returned 200, and the unauthenticated device WSS route returned 401. No extra MCP routes were registered.

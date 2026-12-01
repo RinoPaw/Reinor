@@ -66,10 +66,10 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          GOOS=windows GOARCH=amd64 go build -trimpath -o dist/rinomesh-agent-join.exe ./cmd/agent
-          GOOS=linux GOARCH=amd64 go build -trimpath -o dist/rinomesh-gateway ./cmd/gateway
+          GOOS=windows GOARCH=amd64 go build -trimpath -o dist/reinor-agent-join.exe ./cmd/agent
+          GOOS=linux GOARCH=amd64 go build -trimpath -o dist/reinor-gateway ./cmd/gateway
           cd dist
-          sha256sum rinomesh-agent-join.exe rinomesh-gateway > SHA256SUMS
+          sha256sum reinor-agent-join.exe reinor-gateway > SHA256SUMS
       - name: Upload staged artifacts
         uses: actions/upload-artifact@v4
         with:

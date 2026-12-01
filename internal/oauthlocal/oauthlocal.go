@@ -61,7 +61,7 @@ type Server struct {
 func New(ownerToken,filename string)(*Server,error){
  if len(ownerToken)<32{return nil,errors.New("owner token too short")}
  if filename==""{return nil,errors.New("OAuth client storage path required")}
- derived:=sha256.Sum256([]byte("rinomesh/oauth-signing/v1:"+ownerToken))
+ derived:=sha256.Sum256([]byte("reinor/oauth-signing/v1:"+ownerToken))
  s:=&Server{owner:[]byte(ownerToken),signing:derived[:],file:filename,clients:map[string]Client{},codes:map[string]Code{},authorizations:map[string]Authorization{},completed:map[string]CompletedAuthorization{}}
  buf,err:=os.ReadFile(filename)
  if errors.Is(err,os.ErrNotExist){return s,nil}

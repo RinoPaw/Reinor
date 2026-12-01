@@ -14,7 +14,7 @@ param(
     [string]$Sha256,
     [ValidatePattern('^[a-zA-Z0-9_.-]{1,64}$')]
     [string]$Device = 'rino-pc-joined',
-    [string]$Root = (Join-Path $env:LOCALAPPDATA 'RinoMesh'),
+    [string]$Root = (Join-Path $env:LOCALAPPDATA 'Reinor'),
     [ValidateRange(10,180)]
     [int]$HealthTimeoutSeconds = 60,
     [ValidateRange(0,30)]
@@ -22,16 +22,16 @@ param(
     [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
-$target = Join-Path $Root 'rinomesh-agent-join.exe'
-$staged = Join-Path $Root 'updates\rinomesh-agent-join.exe'
+$target = Join-Path $Root 'reinor-agent-join.exe'
+$staged = Join-Path $Root 'updates\reinor-agent-join.exe'
 $work = Join-Path $Root 'updates'
 $startup = Join-Path $Root 'start-agent.ps1'
 $credential = Join-Path $Root ("joined-{0}.json" -f $Device)
 $taskName = 'Reinor-Agent'
 $lock = Join-Path $work 'install.lock'
 $log = Join-Path $work 'update-history.log'
-$pending = Join-Path $Root 'rinomesh-agent-join.exe.pending'
-$backup = Join-Path $Root ("rinomesh-agent-join.exe.backup-{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $PID)
+$pending = Join-Path $Root 'reinor-agent-join.exe.pending'
+$backup = Join-Path $Root ("reinor-agent-join.exe.backup-{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $PID)
 $failed = Join-Path $work ("failed-{0}.exe" -f $PID)
 $swapped = $false
 $locked = $false
@@ -51,7 +51,7 @@ function Verify-Hash([string]$path) {
 }
 function Stop-CurrentAgent {
     $expected = [IO.Path]::GetFullPath($target)
-    $processes = @(Get-CimInstance Win32_Process -Filter "Name='rinomesh-agent-join.exe'" -ErrorAction Stop |
+    $processes = @(Get-CimInstance Win32_Process -Filter "Name='reinor-agent-join.exe'" -ErrorAction Stop |
         Where-Object { $_.ExecutablePath -and [string]::Equals(
             [IO.Path]::GetFullPath($_.ExecutablePath), $expected,
             [StringComparison]::OrdinalIgnoreCase) })
@@ -59,7 +59,7 @@ function Stop-CurrentAgent {
         Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop
     }
     for ($i = 0; $i -lt 20; $i++) {
-        $still = @(Get-CimInstance Win32_Process -Filter "Name='rinomesh-agent-join.exe'" |
+        $still = @(Get-CimInstance Win32_Process -Filter "Name='reinor-agent-join.exe'" |
             Where-Object { $_.ExecutablePath -and [string]::Equals(
                 [IO.Path]::GetFullPath($_.ExecutablePath), $expected,
                 [StringComparison]::OrdinalIgnoreCase) })
@@ -77,7 +77,7 @@ function Wait-AgentHealthy([datetime]$notBefore) {
     $expected = "connected to gateway device=$Device"
     $until = (Get-Date).AddSeconds($HealthTimeoutSeconds)
     do {
-        $live = @(Get-CimInstance Win32_Process -Filter "Name='rinomesh-agent-join.exe'" -ErrorAction SilentlyContinue |
+        $live = @(Get-CimInstance Win32_Process -Filter "Name='reinor-agent-join.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -like "*join --device $Device*" })
         if ($live.Count -gt 0 -and (Test-Path -LiteralPath $agentLog)) {
             $info = Get-Item -LiteralPath $agentLog

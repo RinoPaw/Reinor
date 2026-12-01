@@ -1,4 +1,4 @@
-# RFC-0001：RinoMesh 多账号、设备接入与不可信 Gateway
+# RFC-0001：Reinor 多账号、设备接入与不可信 Gateway
 
 - 状态：**Draft v0.1**，供评审；未作为线上协议启用
 - 日期：2026-10-29
@@ -117,4 +117,4 @@ MCP 工具初稿：
 - Nostr **NIP-46**：独立的远程签名器和不保存签名私钥的客户端。
 - **MCP Authorization / RFC 9728**：OAuth 资源服务器发现与客户端登录，只负责 ChatGPT 到服务端身份认证。
 
-本草案是 RinoMesh 自己的协议草图，尚未形成兼容 Tailscale、Nostr 或 MCP 的独立签名协议。
+本草案是 Reinor 自己的协议草图，尚未形成兼容 Tailscale、Nostr 或 MCP 的独立签名协议。

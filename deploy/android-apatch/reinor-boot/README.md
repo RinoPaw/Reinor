@@ -17,7 +17,7 @@ without another USB/ADB session or reboot.
   or wireless debugging port is opened. Mobile data requires an active SIM/data
   plan; the test OPPO has no SIM.
 - **Enrollment:** the owner-approved `joined-*.json` stays in the shell-owned
-  `DATA_DIR/.config/RinoMesh`, not inside the module or repository.
+  `DATA_DIR/.config/Reinor`, not inside the module or repository.
 - **Availability:** the boot script waits for Android to complete startup,
   runs only if the Agent binary is executable, and restarts it after unexpected
   termination. The Agent handles network disconnects/reconnects. A `/dev`
@@ -56,7 +56,7 @@ Treat this as a **root-capable remote endpoint**, including its API permissions.
    ZIP. It includes *no* `join_secret_...` ticket or Gateway owner credential.
 3. Press the module **Action** button to launch the supervisor immediately.
    It reuses the existing credential in
-   `/data/local/tmp/reinor-oppo-backup/.config/RinoMesh/`.
+   `/data/local/tmp/reinor-oppo-backup/.config/Reinor/`.
 4. Confirm `list_devices` shows `rino-oppo-backup` online; run `id` and
    `su -c id` as deliberate diagnostics. Do not reboot until online testing
    succeeds.
