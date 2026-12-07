@@ -42,11 +42,20 @@ func updateMain(args []string) error {
 	if err != nil {
 		return err
 	}
-	if (*trustedKey == "") != (*signature == "") {
-		return errors.New("trusted-key and signature must be supplied together")
+	target, err := os.Executable()
+	if err != nil {
+		return err
 	}
-	if *trustedKey != "" {
-		key, err := os.ReadFile(*trustedKey)
+	target, err = filepath.EvalSymlinks(target)
+	if err != nil {
+		return err
+	}
+	keyPath, err := resolveUpdateTrust(target+".publisher-key", *trustedKey, *signature)
+	if err != nil {
+		return err
+	}
+	if keyPath != "" {
+		key, err := os.ReadFile(keyPath)
 		if err != nil {
 			return fmt.Errorf("read trusted publisher key: %w", err)
 		}
@@ -57,14 +66,6 @@ func updateMain(args []string) error {
 		if err := verifyUpdateSignature(key, sig, digest, runtime.GOOS, runtime.GOARCH); err != nil {
 			return err
 		}
-	}
-	target, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	target, err = filepath.EvalSymlinks(target)
-	if err != nil {
-		return err
 	}
 	if *rollback {
 		if *local != "" || *source != "" {
