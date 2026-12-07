@@ -108,6 +108,7 @@ func joinMain(args []string) error {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
 	gateway := fs.String("gateway", "https://xuhuaai.top", "Gateway URL")
 	device := fs.String("device", hostname, "Device ID")
+	enrollOnly := fs.Bool("enroll-only", false, "save approved enrollment and exit without starting a session")
 	temporary := fs.Bool("temporary", false, "one-time support session: no credential file and no automatic reconnect")
 	tempDuration := fs.Duration("temporary-duration", time.Hour, "consented positive session duration (default 1h), e.g. 30m, 3h30m, 48h; only with -temporary")
 	if err := fs.Parse(args); err != nil {
@@ -121,6 +122,9 @@ func joinMain(args []string) error {
 		return err
 	}
 	if *temporary {
+		if *enrollOnly {
+			return errors.New("-enroll-only cannot be used with -temporary")
+		}
 		return joinTemporary(ws, *device, *tempDuration)
 	}
 	if *tempDuration != time.Hour {
@@ -168,6 +172,10 @@ func joinMain(args []string) error {
 		if err != nil || !exists {
 			return fmt.Errorf("approved ticket was not saved: %w", err)
 		}
+	}
+	if *enrollOnly {
+		fmt.Printf("Enrollment ready for %s\n", *device)
+		return nil
 	}
 	fmt.Printf("Connected enrollment for %s; Gateway %s\n", *device, endpoint)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
