@@ -20,9 +20,7 @@ without another USB/ADB session or reboot.
   `DATA_DIR/.config/RinoMesh`, not inside the module or repository.
 - **Availability:** the boot script waits for Android to complete startup,
   runs only if the Agent binary is executable, and restarts it after unexpected
-  termination. The Agent handles network disconnects/reconnects. A `/dev`
-  one-monitor lock prevents duplicate supervisors when Action is clicked more
-  than once.
+  termination. The Agent handles network disconnects/reconnects. The updated source uses a kernel-held `/dev` flock to prevent duplicate supervisors and avoid stale locks after a crash. The supervisor calls `run -device`, so it never creates a new enrollment request, and uses bounded restart delays. The previously published v0.2 ZIP below predates this source change. The new module requires an Agent supporting `run` and an APatch BusyBox build with the flock applet.
 - **Stop:** create `DATA_DIR/.stop` to inhibit new launches, then stop the
   running Agent if desired. Remove `.stop` to re-enable future starts and
   restart the module supervisor (or reboot).
