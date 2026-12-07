@@ -28,6 +28,7 @@ func (s Status) Active() bool { return s == Pending || s == Dispatched || s == R
 
 type Record struct {
 	ID              string    `json:"task_id"`
+	RequestFingerprint string `json:"request_fingerprint,omitempty"`
 	DeviceID        string    `json:"device_id"`
 	Status          Status    `json:"status"`
 	CreatedAt       time.Time `json:"created_at"`
