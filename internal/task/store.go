@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,6 +44,39 @@ type Record struct {
 	Error           string    `json:"error,omitempty"`
 }
 
+// On disk, bytes are encoded as Base64 by encoding/json. Keep the public
+// string fields for previews, but never let JSON replace invalid UTF-8 in
+// retained output. Older records containing plain text remain readable.
+type diskRecord struct {
+	Record
+	StdoutBytes *[]byte `json:"stdout_b64,omitempty"`
+	StderrBytes *[]byte `json:"stderr_b64,omitempty"`
+}
+
+func encodeRecord(r Record) ([]byte, error) {
+	out, stderr := []byte(r.Stdout), []byte(r.Stderr)
+	r.Stdout, r.Stderr = "", ""
+	return json.Marshal(diskRecord{Record: r, StdoutBytes: &out, StderrBytes: &stderr})
+}
+
+func decodeRecord(data []byte) (Record, error) {
+	var disk diskRecord
+	if err := json.Unmarshal(data, &disk); err != nil {
+		return Record{}, err
+	}
+	r := disk.Record
+	if disk.StdoutBytes != nil {
+		r.Stdout = string(*disk.StdoutBytes)
+	}
+	if disk.StderrBytes != nil {
+		r.Stderr = string(*disk.StderrBytes)
+	}
+	if len(r.Stdout) > wire.MaxTaskOutput || len(r.Stderr) > wire.MaxTaskOutput {
+		return Record{}, errors.New("persisted task output exceeds limit")
+	}
+	return r, nil
+}
+
 var validID = regexp.MustCompile("^[a-f0-9]{32}$")
 
 type Store struct {
@@ -69,8 +103,8 @@ func Open(dir string) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		var r Record
-		if err = json.Unmarshal(raw, &r); err != nil {
+		r, err := decodeRecord(raw)
+		if err != nil {
 			return nil, err
 		}
 		if !validID.MatchString(r.ID) || e.Name() != r.ID+".json" {
@@ -89,7 +123,7 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 func (s *Store) write(r Record) error {
-	data, err := json.Marshal(r)
+	data, err := encodeRecord(r)
 	if err != nil {
 		return err
 	}
@@ -154,8 +188,12 @@ func (s *Store) Update(id string, status Status, exit *int32, out, stderr, messa
 		if len(stderr) > wire.MaxTaskOutput {
 			stderr = stderr[:wire.MaxTaskOutput]
 		}
-		r.Stdout = out
-		r.Stderr = stderr
+		if strings.HasPrefix(out, r.Stdout) {
+			r.Stdout = out
+		}
+		if strings.HasPrefix(stderr, r.Stderr) {
+			r.Stderr = stderr
+		}
 	}
 	r.Error = message
 	if err := s.write(r); err != nil {
@@ -233,7 +271,7 @@ func (s *Store) UpdateProgress(id, out, stderr string) error {
 	if len(out) > wire.MaxTaskOutput || len(stderr) > wire.MaxTaskOutput {
 		return errors.New("task output exceeds limit")
 	}
-	if len(out) < len(r.Stdout) || len(stderr) < len(r.Stderr) {
+	if !strings.HasPrefix(out, r.Stdout) || !strings.HasPrefix(stderr, r.Stderr) {
 		return errors.New("task output regressed")
 	}
 	if r.Status == Running && r.Stdout == out && r.Stderr == stderr {
