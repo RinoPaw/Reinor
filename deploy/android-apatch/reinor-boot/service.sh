@@ -15,7 +15,7 @@ MONITOR_LOCK="/dev/reinor_monitor_${DEVICE_ID}.flock"
 if [ "${REINOR_MONITOR:-}" != "1" ]; then
     # Fail closed if this BusyBox build lacks flock. Kernel-held locks
     # disappear when the monitor dies, unlike the old mkdir lock.
-    "$BUSYBOX" flock --help >/dev/null 2>&1 || exit 1
+    "$BUSYBOX" --list | "$BUSYBOX" grep -qx flock || exit 1
     REINOR_MONITOR=1 "$BUSYBOX" setsid "$BUSYBOX" flock -n "$MONITOR_LOCK" /system/bin/sh "$0" </dev/null >/dev/null 2>&1 &
     exit 0
 fi
