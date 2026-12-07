@@ -1,7 +1,7 @@
 # Asynchronous command tasks
 
 The Gateway operation registry exposes task.submit (invoke), task.get
-(query), task.list (query), and task.cancel (invoke). The three fixed MCP
+(query), task.list (query), task.output (query), and task.cancel (invoke). The three fixed MCP
 tools are unchanged. Discover the task namespace to obtain current schemas
 and revisions. Native equivalents remain in dual mode.
 
@@ -18,9 +18,7 @@ and revisions. Native equivalents remain in dual mode.
   reported only after Agent process start. A very short task may complete
   without a running snapshot.
 - Agent sends cumulative stdout/stderr snapshots on start and at most once
-  per second when changed. Each stream retains its first 64 KiB. task.get
-  returns the latest stored snapshot or final output; this is bounded
-  polling, not a complete unbounded log stream. task.list omits output.
+  per second when changed. Updated agents and gateways retain the first 1 MiB per stream; older agents retain 64 KiB. task.get returns a preview of at most 64 KiB per stream. task.output reads the retained text in bounded Base64 pages with byte offsets, retained length, possible truncation and terminal EOF. This is bounded polling, not an unbounded or binary-safe log stream. task.list omits output.
 - task.cancel persists a cancellation request and signals the exact active
   task on its original Agent connection. The request is idempotent.
   Cancelled is recorded only if cancelled before dispatch or the Agent
