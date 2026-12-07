@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -138,6 +139,7 @@ func joinMain(args []string) error {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
 	gateway := fs.String("gateway", "https://xuhuaai.top", "Gateway URL")
 	device := fs.String("device", hostname, "Device ID")
+	enrollOnly := fs.Bool("enroll-only", false, "save approved enrollment and exit without starting a session")
 	temporary := fs.Bool("temporary", false, "one-time support session: no credential file and no automatic reconnect")
 	tempDuration := fs.Duration("temporary-duration", time.Hour, "consented positive session duration (default 1h), e.g. 30m, 3h30m, 48h; only with -temporary")
 	if err := fs.Parse(args); err != nil {
@@ -151,6 +153,9 @@ func joinMain(args []string) error {
 		return err
 	}
 	if *temporary {
+		if *enrollOnly {
+			return errors.New("-enroll-only cannot be used with -temporary")
+		}
 		return joinTemporary(ws, *device, *tempDuration)
 	}
 	if *tempDuration != time.Hour {
@@ -160,6 +165,11 @@ func joinMain(args []string) error {
 	if err != nil {
 		return err
 	}
+	lock, err := acquireEnrollmentLock(path)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	stored, exists, err := readJoinCredential(path, endpoint, *device)
 	if err != nil {
 		return err
@@ -194,23 +204,14 @@ func joinMain(args []string) error {
 			return fmt.Errorf("approved ticket was not saved: %w", err)
 		}
 	}
-	fmt.Printf("Connected enrollment for %s; Gateway %s\n", *device, endpoint)
-	backoff := time.Second
-	for {
-		since := time.Now()
-		err := session(context.Background(), ws, *device, stored.Ticket)
-		if time.Since(since) > time.Minute {
-			backoff = time.Second
-		}
-		log.Printf("Gateway disconnected: %v", err)
-		time.Sleep(backoff + time.Duration(rand.Int64N(int64(backoff/2+1))))
-		if backoff < 30*time.Second {
-			backoff *= 2
-			if backoff > 30*time.Second {
-				backoff = 30 * time.Second
-			}
-		}
+	if *enrollOnly {
+		fmt.Printf("Enrollment ready for %s\n", *device)
+		return nil
 	}
+	fmt.Printf("Connected enrollment for %s; Gateway %s\n", *device, endpoint)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return reconnectEnrolled(ctx, ws, stored, session)
 }
 func requestTicketViaWS(address, endpoint, device, path string) error {
 	saved, exists, err := readJoinCredential(path, endpoint, device)

@@ -253,6 +253,28 @@ func session(parent context.Context, url, id, token string) error {
 	defer files.closeAll()
 	connection, closeConn := context.WithCancel(parent)
 	defer closeConn()
+	// Ping requires the read loop below to be active. Detect half-open
+	// network connections even if no commands are currently arriving.
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-connection.Done():
+				return
+			case <-ticker.C:
+				pingCtx, cancel := context.WithTimeout(connection, 10*time.Second)
+				err := c.Ping(pingCtx)
+				cancel()
+				if err != nil {
+					log.Print("Gateway heartbeat failed")
+					closeConn()
+					_ = c.CloseNow()
+					return
+				}
+			}
+		}
+	}()
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
@@ -391,6 +413,16 @@ func session(parent context.Context, url, id, token string) error {
 	}
 }
 func main() {
+	if len(os.Args) == 1 || os.Args[1] == "run" || os.Args[1] == "status" || os.Args[1] == "doctor" {
+		mode, args := "run", os.Args[1:]
+		if len(args) > 0 {
+			mode, args = args[0], args[1:]
+		}
+		if err := enrolledMain(mode, args); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "update" {
 		if err := updateMain(os.Args[2:]); err != nil {
 			log.Fatal(err)

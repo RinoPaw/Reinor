@@ -52,6 +52,21 @@ jobs:
         run: |
           CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" go build -trimpath -ldflags='-s -w' -o /tmp/reinor-android-arm64 ./cmd/agent
 
+      - name: Check Android boot supervisor syntax
+        run: sh -n deploy/android-apatch/reinor-boot/service.sh
+      - name: Record Android artifact digest
+        run: |
+          cd /tmp
+          sha256sum reinor-android-arm64 > SHA256SUMS-android
+      - name: Upload Android acceptance artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reinor-android-arm64-${{ github.sha }}
+          path: |
+            /tmp/reinor-android-arm64
+            /tmp/SHA256SUMS-android
+          retention-days: 3
+
   manual-build:
     if: github.event_name == 'workflow_dispatch'
     needs: [test, validate-windows-update]
