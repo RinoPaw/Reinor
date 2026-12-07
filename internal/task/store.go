@@ -9,6 +9,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/RinoPaw/Reinor/internal/wire"
 )
 
 type Status string
@@ -146,11 +148,11 @@ func (s *Store) Update(id string, status Status, exit *int32, out, stderr, messa
 	r.UpdatedAt = time.Now().UTC()
 	r.ExitCode = exit
 	if status != Unknown {
-		if len(out) > 65536 {
-			out = out[:65536]
+		if len(out) > wire.MaxTaskOutput {
+			out = out[:wire.MaxTaskOutput]
 		}
-		if len(stderr) > 65536 {
-			stderr = stderr[:65536]
+		if len(stderr) > wire.MaxTaskOutput {
+			stderr = stderr[:wire.MaxTaskOutput]
 		}
 		r.Stdout = out
 		r.Stderr = stderr
@@ -228,7 +230,7 @@ func (s *Store) UpdateProgress(id, out, stderr string) error {
 	if !ok || (r.Status != Dispatched && r.Status != Running) {
 		return errors.New("task not running")
 	}
-	if len(out) > 65536 || len(stderr) > 65536 {
+	if len(out) > wire.MaxTaskOutput || len(stderr) > wire.MaxTaskOutput {
 		return errors.New("task output exceeds limit")
 	}
 	if len(out) < len(r.Stdout) || len(stderr) < len(r.Stderr) {
