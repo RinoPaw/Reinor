@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"encoding/hex"
+	"encoding/base64"
 	"errors"
 	"log"
 	"strings"
@@ -30,6 +31,51 @@ type submitTaskArgs struct {
 type taskIDArgs struct {
 	TaskID string `json:"task_id"`
 }
+type taskOutputArgs struct {
+	TaskID string `json:"task_id"`
+	Stream string `json:"stream" jsonschema:"stdout or stderr"`
+	Offset int `json:"offset,omitempty" jsonschema:"Byte offset in the retained stream"`
+	Limit int `json:"limit,omitempty" jsonschema:"Maximum bytes per page (1-65536; default 32768)"`
+}
+
+type taskOutputPage struct {
+	DataBase64 string `json:"data_base64"`
+	NextOffset int `json:"next_offset"`
+	RetainedBytes int `json:"retained_bytes"`
+	EOF bool `json:"eof"`
+	MayBeTruncated bool `json:"may_be_truncated"`
+	Status task.Status `json:"status"`
+}
+
+func readTaskOutput(r task.Record, args taskOutputArgs) (taskOutputPage, error) {
+	var data string
+	switch args.Stream {
+	case "stdout":
+		data = r.Stdout
+	case "stderr":
+		data = r.Stderr
+	default:
+		return taskOutputPage{}, errors.New("stream must be stdout or stderr")
+	}
+	if args.Limit == 0 {
+		args.Limit = 32768
+	}
+	if args.Offset < 0 || args.Offset > len(data) || args.Limit < 1 || args.Limit > 65536 {
+		return taskOutputPage{}, errors.New("invalid output offset or limit")
+	}
+	end := min(args.Offset + args.Limit, len(data))
+	return taskOutputPage{
+		DataBase64: base64.StdEncoding.EncodeToString([]byte(data[args.Offset:end])),
+		NextOffset: end,
+		RetainedBytes: len(data),
+		EOF: end == len(data) && !r.Status.Active(),
+		// Older agents only retain 64 KiB. Exact truncation metadata is
+		// not present in their protocol, so treat the boundary as unknown.
+		MayBeTruncated: len(data) == 65536 || len(data) >= wire.MaxTaskOutput,
+		Status: r.Status,
+	}, nil
+}
+
 type listTaskArgs struct {
 	DeviceID string `json:"device_id,omitempty"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"Number of recent tasks (1-100; default 20)"`
@@ -168,6 +214,17 @@ func runTask(h *hub, s *task.Store, a *agent, r task.Record, cmd string) {
 	update(status, &reply.ExitCode, string(reply.Stdout), string(reply.Stderr), reply.Error)
 }
 func registerTaskTools(m *mcp.Server, h *hub, s *task.Store, reg *operation.Registry) {
+	operation.Register(reg, m, operation.Spec{Name: "task.output", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "get_task_output", Description: "Read bounded pages of retained task output as Base64; offsets refer to bytes of retained text."}, func(_ context.Context, _ *mcp.CallToolRequest, args taskOutputArgs) (*mcp.CallToolResult, any, error) {
+		r, ok := s.Get(args.TaskID)
+		if !ok {
+			return result(map[string]string{"error": "task not found"}, true), nil, nil
+		}
+		page, err := readTaskOutput(r, args)
+		if err != nil {
+			return result(map[string]string{"error": err.Error()}, true), nil, nil
+		}
+		return result(page, false), nil, nil
+	})
 	operation.Register(reg, m, operation.Spec{Name: "task.cancel", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "cancel_task", Description: "Request cancellation of an active task. Returns current state; cancellation is confirmed only by task.get. Independently spawned descendants may survive."}, func(_ context.Context, _ *mcp.CallToolRequest, args taskIDArgs) (*mcp.CallToolResult, any, error) {
 		r, err := s.RequestCancel(args.TaskID)
 		if err != nil {
@@ -187,6 +244,10 @@ func registerTaskTools(m *mcp.Server, h *hub, s *task.Store, reg *operation.Regi
 		if !ok {
 			return result(map[string]string{"error": "task not found"}, true), nil, nil
 		}
+		// Keep the existing response bound; clients use task.output for
+		// retained output beyond the preview.
+		r.Stdout = r.Stdout[:min(len(r.Stdout), 65536)]
+		r.Stderr = r.Stderr[:min(len(r.Stderr), 65536)]
 		return result(r, false), nil, nil
 	})
 	operation.Register(reg, m, operation.Spec{Name: "task.list", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "list_tasks", Description: "List recent task metadata, optionally filtered by device."}, func(_ context.Context, _ *mcp.CallToolRequest, args listTaskArgs) (*mcp.CallToolResult, any, error) {
