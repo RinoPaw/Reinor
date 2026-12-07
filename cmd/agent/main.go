@@ -299,6 +299,16 @@ func session(parent context.Context, url, id, token string) error {
 	}
 }
 func main() {
+	if len(os.Args) == 1 || os.Args[1] == "run" || os.Args[1] == "status" || os.Args[1] == "doctor" {
+		mode, args := "run", os.Args[1:]
+		if len(args) > 0 {
+			mode, args = args[0], args[1:]
+		}
+		if err := enrolledMain(mode, args); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "update" {
 		if err := updateMain(os.Args[2:]); err != nil {
 			log.Fatal(err)
