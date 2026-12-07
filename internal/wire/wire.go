@@ -9,6 +9,9 @@ import (
 // Screenshot data is bounded by the Agent before transmission.
 const MaxFrame = 4 * 1024 * 1024
 
+// Each task stream is independently bounded; two streams fit within MaxFrame.
+const MaxTaskOutput = 1024 * 1024
+
 type Envelope struct {
 	Type           string
 	DeviceID       string
