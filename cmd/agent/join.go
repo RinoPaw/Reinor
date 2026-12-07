@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -129,6 +130,11 @@ func joinMain(args []string) error {
 	if err != nil {
 		return err
 	}
+	lock, err := acquireEnrollmentLock(path)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	stored, exists, err := readJoinCredential(path, endpoint, *device)
 	if err != nil {
 		return err
@@ -164,22 +170,9 @@ func joinMain(args []string) error {
 		}
 	}
 	fmt.Printf("Connected enrollment for %s; Gateway %s\n", *device, endpoint)
-	backoff := time.Second
-	for {
-		since := time.Now()
-		err := session(context.Background(), ws, *device, stored.Ticket)
-		if time.Since(since) > time.Minute {
-			backoff = time.Second
-		}
-		log.Printf("Gateway disconnected: %v", err)
-		time.Sleep(backoff + time.Duration(rand.Int64N(int64(backoff/2+1))))
-		if backoff < 30*time.Second {
-			backoff *= 2
-			if backoff > 30*time.Second {
-				backoff = 30 * time.Second
-			}
-		}
-	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return reconnectEnrolled(ctx, ws, stored, session)
 }
 func requestTicketViaWS(address, endpoint, device, path string) error {
 	saved, exists, err := readJoinCredential(path, endpoint, device)
