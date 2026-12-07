@@ -30,7 +30,7 @@ import (
 var validDeviceID = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 
 func loadSecret(env string) string {
-	path := os.Getenv(env)
+	path := gatewayEnv(env)
 	if path == "" {
 		log.Fatalf("%s required", env)
 	}
@@ -451,8 +451,8 @@ func registerExecuteTool(m *mcp.Server, h *hub, reg *operation.Registry) {
 }
 
 func main() {
-	agentToken := loadSecret("RINOMESH_AGENT_TOKEN_FILE")
-	controlToken := loadSecret("RINOMESH_CONTROL_TOKEN_FILE")
+	agentToken := loadSecret("REINOR_AGENT_TOKEN_FILE")
+	controlToken := loadSecret("REINOR_CONTROL_TOKEN_FILE")
 	h := newHub()
 	m := mcp.NewServer(&mcp.Implementation{Name: "reinor", Version: "0.1.0"}, nil)
 	mode := os.Getenv("REINOR_MCP_MODE")
@@ -512,7 +512,7 @@ func main() {
 		}}, nil, nil
 	})
 	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return m }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	joinDB := os.Getenv("RINOMESH_JOIN_DB")
+	joinDB := gatewayEnv("REINOR_JOIN_DB")
 	if joinDB == "" {
 		joinDB = "/tmp/rinomesh-joins.json"
 	}
@@ -551,11 +551,11 @@ func main() {
 		}
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	listen := os.Getenv("RINOMESH_LISTEN_ADDR")
+	listen := gatewayEnv("REINOR_LISTEN_ADDR")
 	if listen == "" {
 		listen = "127.0.0.1:18889"
 	}
 	server := &http.Server{Addr: listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
-	log.Printf("rinomesh gateway listening %s", listen)
+	log.Printf("reinor gateway listening %s", listen)
 	log.Fatal(server.ListenAndServe())
 }
