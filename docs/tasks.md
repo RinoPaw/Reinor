@@ -12,6 +12,7 @@ and revisions. Native equivalents remain in dual mode.
   File v2 uses its independent stream slot.
 - Execution timeout: 1-3600 seconds, default 300. Synchronous commands
   remain bounded at 20 seconds. Base64 is the optional command argument.
+- Optional idempotency_key: use a fresh random 16-128 byte key for a new request; reuse it on retry. The same device, decoded command and timeout return the durable original task, even if the device is offline. A changed command or timeout with the same key is rejected. Keys are not stored in plaintext.
 - States: pending, dispatched, running, succeeded, failed, timed_out,
   cancelled, unknown. Dispatched means attempting delivery. Running is
   reported only after Agent process start. A very short task may complete
