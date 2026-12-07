@@ -26,6 +26,8 @@ func updateMain(args []string) error {
 	}
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	expected := fs.String("sha256", "", "independently verified SHA-256 of the artifact")
+	trustedKey := fs.String("trusted-key", "", "locally provisioned Ed25519 public key file (hex)")
+	signature := fs.String("signature", "", "publisher signature file (hex)")
 	source := fs.String("url", "", "HTTPS artifact URL")
 	local := fs.String("file", "", "local staged artifact (instead of URL)")
 	dryRun := fs.Bool("dry-run", false, "verify without replacing executable")
@@ -47,6 +49,23 @@ func updateMain(args []string) error {
 	target, err = filepath.EvalSymlinks(target)
 	if err != nil {
 		return err
+	}
+	keyPath, err := resolveUpdateTrust(target+".publisher-key", *trustedKey, *signature)
+	if err != nil {
+		return err
+	}
+	if keyPath != "" {
+		key, err := os.ReadFile(keyPath)
+		if err != nil {
+			return fmt.Errorf("read trusted publisher key: %w", err)
+		}
+		sig, err := os.ReadFile(*signature)
+		if err != nil {
+			return fmt.Errorf("read release signature: %w", err)
+		}
+		if err := verifyUpdateSignature(key, sig, digest, runtime.GOOS, runtime.GOARCH); err != nil {
+			return err
+		}
 	}
 	if *rollback {
 		if *local != "" || *source != "" {
@@ -166,6 +185,18 @@ func replaceAgentExecutable(target string, source io.Reader, expected [sha256.Si
 		return err
 	}
 	defer current.Close()
+	// Reapplying an already installed artifact must not overwrite the
+	// known-good rollback binary. Verify the source first, then compare.
+	currentDigest := sha256.New()
+	if _, err := io.Copy(currentDigest, current); err != nil {
+		return err
+	}
+	if strings.EqualFold(hex.EncodeToString(currentDigest.Sum(nil)), hex.EncodeToString(expected[:])) {
+		return nil
+	}
+	if _, err := current.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
 	backup, err := os.CreateTemp(dir, ".reinor-backup-*")
 	if err != nil {
 		return err
@@ -190,8 +221,29 @@ func replaceAgentExecutable(target string, source io.Reader, expected [sha256.Si
 	if err := os.Rename(backup.Name(), target+".previous"); err != nil {
 		return err
 	}
+	if err := syncUpdateDirectory(dir); err != nil {
+		return fmt.Errorf("persist rollback backup: %w", err)
+	}
 	if err := os.Rename(stage.Name(), target); err != nil {
 		return fmt.Errorf("activate verified update: %w", err)
 	}
+	if err := syncUpdateDirectory(dir); err != nil {
+		return fmt.Errorf("activation completed but directory durability unverified: %w", err)
+	}
 	return nil
+}
+
+// Persist rename metadata on platforms supporting directory fsync. The
+// in-place updater is currently Android-only; Windows builds keep the
+// helper available for tests but use their existing independent updater.
+func syncUpdateDirectory(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
