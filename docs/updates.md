@@ -75,3 +75,7 @@ executable cannot start, restore the verified previous binary from another
 Termux shell. A stale update lock may be removed after confirming no update
 is running. Unattended updates and automatic health-check rollback are not
 implemented.
+
+### Publisher trust (Android)
+
+Provision the publisher's hex-encoded Ed25519 public key independently of the download server in the private file beside the resolved installed executable, named `<executable>.publisher-key`. Once that file exists, every update or rollback requires a valid detached signature and an independently verified SHA-256; an alternate key cannot override the pin. The signature covers the exact UTF-8 text `reinor-update-v1\n<GOOS>\n<GOARCH>\n<lowercase-sha256>\n`. Keep the private signing key outside devices and the repository. A rollback requires the signature for the previous artifact. Without a locally provisioned pin, checksum-only manual operation remains available for compatibility and is not publisher-authenticated. No automatic download, restart or rollback is enabled by this policy.
