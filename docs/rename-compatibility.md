@@ -22,3 +22,7 @@ This is a SOURCE-ONLY rebrand. Do not redeploy the Gateway, restart services, ro
 The GitHub repository already lives at `RinoPaw/Reinor`, and the Go module path is `github.com/RinoPaw/Reinor`. The ChatGPT custom-connector display name `RinoCommander` must be changed in the connection configuration; changing a Go MCP implementation name alone does not rename the ChatGPT connection.
 
 Do not alter systemd unit IDs, network interfaces, saved device credentials, OAuth issuer, access tokens, signing domains, or wire-protocol identifiers solely for branding. The live Gateway and enrolled Agents must be updated separately with a health check and rollback plan.
+
+## Canonical names for new configurations
+
+New configurations may use `REINOR_AGENT_TOKEN_FILE`, `REINOR_CONTROL_TOKEN_FILE`, `REINOR_JOIN_DB`, and `REINOR_LISTEN_ADDR`. Each corresponding `RINOMESH_*` name remains an accepted fallback. If both names are supplied with different values, the Gateway refuses startup rather than silently selecting a different credential or database. Keep the old database path explicitly configured during migration; this change does not move data or change the historical default. New agent enrollments use the Reinor directory; existing credential paths remain in use. Do not rename a live systemd unit, launcher or cryptographic domain as part of this compatibility step.
