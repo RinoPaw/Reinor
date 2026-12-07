@@ -128,6 +128,10 @@ func executeWithProgress(parent context.Context, f wire.Envelope, progress func(
 	var out, errout limitedBuffer
 	out.max = 65536
 	errout.max = 65536
+	if f.Type == "execute_task" {
+		out.max = wire.MaxTaskOutput
+		errout.max = wire.MaxTaskOutput
+	}
 	cmd.Stdout = &out
 	cmd.Stderr = &errout
 	err := cmd.Start()
