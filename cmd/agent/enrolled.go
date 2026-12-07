@@ -109,7 +109,16 @@ func enrolledMain(mode string, args []string) error {
 	}
 	switch mode {
 	case "status":
-		fmt.Printf("enrollment=approved device=%s gateway=%s process=not_checked\n", saved.DeviceID, saved.Gateway)
+		state := "not_running"
+		lock, err := acquireEnrollmentLock(path)
+		if errors.Is(err, errEnrollmentBusy) {
+			state = "running_or_enrolling"
+		} else if err != nil {
+			return fmt.Errorf("check enrollment lock: %w", err)
+		} else {
+			lock.Close()
+		}
+		fmt.Printf("enrollment=approved device=%s gateway=%s process=%s\n", saved.DeviceID, saved.Gateway, state)
 		return nil
 	case "doctor":
 		u, err := url.Parse(saved.Gateway)
@@ -138,6 +147,11 @@ func enrolledMain(mode string, args []string) error {
 		}
 		return nil
 	}
+	lock, err := acquireEnrollmentLock(path)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	return reconnectEnrolled(ctx, ws, saved, session)
