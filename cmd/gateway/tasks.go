@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/json"
 	"encoding/hex"
 	"errors"
 	"log"
@@ -22,6 +25,7 @@ var errTaskCancelledBeforeDispatch = errors.New("task cancelled before dispatch"
 type submitTaskArgs struct {
 	execArgs
 	TimeoutSeconds int `json:"timeout_seconds,omitempty" jsonschema:"Execution deadline in seconds (1-3600; default 300)"`
+	IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"Client-generated unique random key (16-128 bytes), reused only for retries of the same request"`
 }
 type taskIDArgs struct {
 	TaskID string `json:"task_id"`
@@ -29,6 +33,41 @@ type taskIDArgs struct {
 type listTaskArgs struct {
 	DeviceID string `json:"device_id,omitempty"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"Number of recent tasks (1-100; default 20)"`
+}
+
+// A deterministic identifier makes concurrent/restarted retries converge on the
+// same durable record. The request fingerprint is keyed by the client key so
+// the command itself is not persisted.
+func taskRetryIdentity(device, command string, seconds int, key string) (string, string, error) {
+	if key == "" {
+		var id [16]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			return "", "", err
+		}
+		return hex.EncodeToString(id[:]), "", nil
+	}
+	if len(key) < 16 || len(key) > 128 {
+		return "", "", errors.New("idempotency_key must be 16-128 bytes")
+	}
+	id := sha256.Sum256([]byte("reinor-task-v1\x00" + device + "\x00" + key))
+	payload, err := json.Marshal([]any{device, command, seconds})
+	if err != nil {
+		return "", "", err
+	}
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write(payload)
+	return hex.EncodeToString(id[:16]), hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+func matchingTask(s *task.Store, id, fingerprint string) (task.Record, bool, error) {
+	r, ok := s.Get(id)
+	if !ok {
+		return task.Record{}, false, nil
+	}
+	if fingerprint == "" || !hmac.Equal([]byte(r.RequestFingerprint), []byte(fingerprint)) {
+		return task.Record{}, true, errors.New("idempotency key already used for a different request")
+	}
+	return r, true, nil
 }
 
 func submitTask(h *hub, s *task.Store, args submitTaskArgs) (task.Record, error) {
@@ -49,6 +88,15 @@ func submitTask(h *hub, s *task.Store, args submitTaskArgs) (task.Record, error)
 	if seconds < 1 || seconds > 3600 {
 		return task.Record{}, errors.New("timeout_seconds must be 1-3600")
 	}
+	id, fingerprint, err := taskRetryIdentity(args.DeviceID, cmd, seconds, args.IdempotencyKey)
+	if err != nil {
+		return task.Record{}, err
+	}
+	if fingerprint != "" {
+		if r, found, err := matchingTask(s, id, fingerprint); found {
+			return r, err
+		}
+	}
 	h.mu.Lock()
 	a := h.agents[args.DeviceID]
 	supported := false
@@ -63,12 +111,14 @@ func submitTask(h *hub, s *task.Store, args submitTaskArgs) (task.Record, error)
 	if !supported {
 		return task.Record{}, errors.New("device does not support asynchronous tasks or its session ended")
 	}
-	var id [16]byte
-	if _, err = rand.Read(id[:]); err != nil {
-		return task.Record{}, err
-	}
-	r := task.Record{ID: hex.EncodeToString(id[:]), DeviceID: args.DeviceID, TimeoutSeconds: seconds}
+	r := task.Record{ID: id, DeviceID: args.DeviceID, TimeoutSeconds: seconds, RequestFingerprint: fingerprint}
 	if err = s.Begin(r); err != nil {
+		// Another simultaneous submission may have persisted the same task.
+		if fingerprint != "" {
+			if existing, found, retryErr := matchingTask(s, id, fingerprint); found {
+				return existing, retryErr
+			}
+		}
 		return task.Record{}, err
 	}
 	r, _ = s.Get(r.ID)
