@@ -97,3 +97,43 @@ func TestProgressAndCancelSurviveRestart(t *testing.T) {
 		t.Fatalf("restart: %+v", r)
 	}
 }
+
+func TestBinaryOutputSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Repeat("e", 32)
+	if err := s.Begin(Record{ID: id, DeviceID: "test", TimeoutSeconds: 30}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(id, Dispatched, nil, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	want := string([]byte{0, 255, 128, 0xe4, 0xb8})
+	if err := s.UpdateProgress(id, want, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateProgress(id, strings.Repeat("x", len(want)), ""); err == nil {
+		t.Fatal("rewritten output accepted")
+	}
+	if err := s.Update(id, Succeeded, nil, want+"tail", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := s.Get(id)
+	if !ok || got.Stdout != want+"tail" {
+		t.Fatal("binary output changed after restart")
+	}
+}
+
+func TestLegacyTextRecord(t *testing.T) {
+	r, err := decodeRecord([]byte(`{"task_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","stdout":"legacy text"}`))
+	if err != nil || r.Stdout != "legacy text" {
+		t.Fatal("legacy record incompatible", err)
+	}
+}
