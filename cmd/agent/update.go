@@ -26,6 +26,8 @@ func updateMain(args []string) error {
 	}
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	expected := fs.String("sha256", "", "independently verified SHA-256 of the artifact")
+	trustedKey := fs.String("trusted-key", "", "locally provisioned Ed25519 public key file (hex)")
+	signature := fs.String("signature", "", "publisher signature file (hex)")
 	source := fs.String("url", "", "HTTPS artifact URL")
 	local := fs.String("file", "", "local staged artifact (instead of URL)")
 	dryRun := fs.Bool("dry-run", false, "verify without replacing executable")
@@ -39,6 +41,22 @@ func updateMain(args []string) error {
 	digest, err := parseUpdateDigest(*expected)
 	if err != nil {
 		return err
+	}
+	if (*trustedKey == "") != (*signature == "") {
+		return errors.New("trusted-key and signature must be supplied together")
+	}
+	if *trustedKey != "" {
+		key, err := os.ReadFile(*trustedKey)
+		if err != nil {
+			return fmt.Errorf("read trusted publisher key: %w", err)
+		}
+		sig, err := os.ReadFile(*signature)
+		if err != nil {
+			return fmt.Errorf("read release signature: %w", err)
+		}
+		if err := verifyUpdateSignature(key, sig, digest, runtime.GOOS, runtime.GOARCH); err != nil {
+			return err
+		}
 	}
 	target, err := os.Executable()
 	if err != nil {
