@@ -56,6 +56,7 @@ type agent struct {
 	writeMu            sync.Mutex
 	busyMu             sync.Mutex
 	busy               bool
+	busyChanged        chan struct{} // guarded by busyMu
 	connected          time.Time
 	temporaryID        string
 	temporaryExpiresAt time.Time
@@ -85,7 +86,51 @@ func (a *agent) reserve() bool {
 	a.busy = true
 	return true
 }
-func (a *agent) release() { a.busyMu.Lock(); a.busy = false; a.busyMu.Unlock() }
+// reserveWait waits briefly for an in-flight request without replaying any command.
+func (a *agent) reserveWait(ctx context.Context, cancelTask <-chan struct{}, limit time.Duration) error {
+	waitCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	for {
+		select {
+		case <-cancelTask:
+			return errTaskCancelledBeforeDispatch
+		default:
+		}
+		if err := waitCtx.Err(); err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("request canceled before dispatch: %w", ctx.Err())
+			}
+			return errors.New("device busy; request not dispatched")
+		}
+		a.busyMu.Lock()
+		if !a.busy {
+			a.busy = true
+			a.busyMu.Unlock()
+			return nil
+		}
+		if a.busyChanged == nil {
+			a.busyChanged = make(chan struct{})
+		}
+		changed := a.busyChanged
+		a.busyMu.Unlock()
+		select {
+		case <-changed:
+		case <-waitCtx.Done():
+		case <-cancelTask:
+			return errTaskCancelledBeforeDispatch
+		}
+	}
+}
+
+func (a *agent) release() {
+	a.busyMu.Lock()
+	a.busy = false
+	if a.busyChanged != nil {
+		close(a.busyChanged)
+		a.busyChanged = nil
+	}
+	a.busyMu.Unlock()
+}
 
 type pending struct {
 	agent    *agent
@@ -284,8 +329,8 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 		}
 		return wire.Envelope{}, &capabilityDispatchError{Code: code, Message: "desktop capture unavailable on device"}
 	}
-	if !a.reserve() {
-		return wire.Envelope{}, errors.New("device busy")
+	if err := a.reserveWait(ctx, cancelTask, 3*time.Second); err != nil {
+		return wire.Envelope{}, err
 	}
 	defer a.release()
 	id := request.TaskID
@@ -302,6 +347,14 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 		progress = make(chan wire.Envelope, 1)
 	}
 	h.mu.Lock()
+	if h.agents[deviceID] != a {
+		h.mu.Unlock()
+		return wire.Envelope{}, errors.New("device connection changed before dispatch")
+	}
+	if a.revoked || (a.temporaryID != "" && !time.Now().Before(a.temporaryExpiresAt)) {
+		h.mu.Unlock()
+		return wire.Envelope{}, errors.New("temporary session ended")
+	}
 	h.pending[id] = pending{agent: a, ch: response, progress: progress}
 	h.mu.Unlock()
 	defer func() { h.mu.Lock(); delete(h.pending, id); h.mu.Unlock() }()
@@ -309,6 +362,9 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 	case <-cancelTask:
 		return wire.Envelope{}, errTaskCancelledBeforeDispatch
 	default:
+	}
+	if err := ctx.Err(); err != nil {
+		return wire.Envelope{}, fmt.Errorf("request canceled before dispatch: %w", err)
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	request.TaskID = id

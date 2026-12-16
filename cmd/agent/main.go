@@ -335,14 +335,6 @@ func session(parent context.Context, url, id, token string) error {
 				streamCancel = stopStream
 				streamMu.Unlock()
 				go func(f wire.Envelope) {
-					defer func() {
-						stopStream()
-						streamMu.Lock()
-						streamID = ""
-						streamCancel = nil
-						streamMu.Unlock()
-						<-streamBusy
-					}()
 					reply := wire.Envelope{Type: "file_result", TaskID: f.TaskID}
 					var err error
 					if f.Type == "file_v2_receive" {
@@ -353,7 +345,17 @@ func session(parent context.Context, url, id, token string) error {
 					if err != nil {
 						reply.Error = err.Error()
 					}
-					_ = send(reply)
+					// A terminal reply promises the stream slot has been released.
+					stopStream()
+					streamMu.Lock()
+					streamID = ""
+					streamCancel = nil
+					streamMu.Unlock()
+					<-streamBusy
+					if err := send(reply); err != nil {
+						log.Printf("send file result: %v", err)
+						_ = c.CloseNow()
+					}
 				}(f)
 			default:
 				_ = send(wire.Envelope{Type: "file_result", TaskID: f.TaskID, Error: "file stream busy"})
@@ -375,16 +377,6 @@ func session(parent context.Context, url, id, token string) error {
 				taskMu.Unlock()
 			}
 			go func(f wire.Envelope, execCtx context.Context, stopTask context.CancelFunc) {
-				defer func() {
-					if f.Type == "execute_task" {
-						stopTask()
-						taskMu.Lock()
-						activeTaskID = ""
-						activeTaskCancel = nil
-						taskMu.Unlock()
-					}
-					<-busy
-				}()
 				var reply wire.Envelope
 				switch f.Type {
 				case "capture_screen":
@@ -398,6 +390,16 @@ func session(parent context.Context, url, id, token string) error {
 						reply = executeWithProgress(execCtx, f, send)
 					}
 				}
+				// The next request can arrive as soon as the Gateway receives this reply.
+				// Clear cancellation state and release the slot before publishing it.
+				if f.Type == "execute_task" {
+					stopTask()
+					taskMu.Lock()
+					activeTaskID = ""
+					activeTaskCancel = nil
+					taskMu.Unlock()
+				}
+				<-busy
 				if err := send(reply); err != nil {
 					log.Printf("send result: %v", err)
 					_ = c.CloseNow()

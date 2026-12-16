@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/RinoPaw/Reinor/internal/wire"
+	"github.com/coder/websocket"
 )
 
 func TestShellExecutableForOS(t *testing.T) {
@@ -118,6 +121,52 @@ func TestAgentTaskLiveOutputAndCancel(t *testing.T) {
 			t.Fatalf("finished before progress: %+v", result)
 		case <-timer.C:
 			t.Fatal("live output not received")
+		}
+	}
+}
+
+func TestSessionRapidSequentialResults(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	connections := make(chan *websocket.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err == nil {
+			connections <- conn
+		}
+	}))
+	defer server.Close()
+	done := make(chan error, 1)
+	go func() { done <- session(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), "test-device", "test-token") }()
+	var conn *websocket.Conn
+	select {
+	case conn = <-connections:
+	case err := <-done:
+		t.Fatalf("session failed: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	defer conn.CloseNow()
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Invalid commands return quickly and exercise the result-to-next-request boundary.
+	for i := 0; i < 100; i++ {
+		id := strings.Repeat("x", i+1)
+		data, err := wire.Marshal(wire.Envelope{Type: "execute", TaskID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Write(ctx, websocket.MessageBinary, data); err != nil {
+			t.Fatal(err)
+		}
+		_, data, err = conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := wire.Unmarshal(data)
+		if err != nil || result.TaskID != id || result.Error != "invalid command" {
+			t.Fatalf("request %d: result=%+v error=%v", i, result, err)
 		}
 	}
 }

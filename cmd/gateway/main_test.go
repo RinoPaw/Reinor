@@ -99,3 +99,58 @@ func TestGatewayAgentRoundTrip(t *testing.T) {
 		t.Fatalf("device should be offline: %#v", h.list())
 	}
 }
+
+func TestReserveWaitHandoff(t *testing.T) {
+	a := &agent{}
+	if !a.reserve() {
+		t.Fatal("initial reservation failed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	got := make(chan error, 1)
+	go func() { got <- a.reserveWait(ctx, nil, time.Second) }()
+	// Verify the second request has actually observed the occupied slot.
+	for {
+		a.busyMu.Lock()
+		waiting := a.busyChanged != nil
+		a.busyMu.Unlock()
+		if waiting {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("waiter did not observe busy slot")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	a.release()
+	if err := <-got; err != nil {
+		t.Fatal(err)
+	}
+	if a.reserve() {
+		t.Fatal("second reservation was not exclusive")
+	}
+	a.release()
+}
+
+func TestReserveWaitTimeoutAndCancellation(t *testing.T) {
+	a := &agent{}
+	a.reserve()
+	defer a.release()
+	if err := a.reserveWait(context.Background(), nil, 10*time.Millisecond); err == nil || err.Error() != "device busy; request not dispatched" {
+		t.Fatalf("unexpected busy result: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := a.reserveWait(ctx, nil, time.Second); err == nil {
+		t.Fatal("canceled request acquired slot")
+	}
+	stop := make(chan struct{})
+	close(stop)
+	if err := a.reserveWait(context.Background(), stop, time.Second); err != errTaskCancelledBeforeDispatch {
+		t.Fatalf("unexpected task cancellation: %v", err)
+	}
+	if a.reserve() {
+		t.Fatal("failed wait released the original reservation")
+	}
+}
