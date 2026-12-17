@@ -84,7 +84,7 @@ func TestParallelDispatchAndTargetedCancellation(t *testing.T) {
 		t.Fatalf("missing queued request: %+v", next)
 	}
 	requests = append(requests, next)
-	for i := len(requests)-1; i >= 0; i-- {
+	for i := len(requests) - 1; i >= 0; i-- {
 		r := requests[i]
 		sendTerminal(t, ctx, c, wire.Envelope{Type: "result", TaskID: r.TaskID, Stdout: []byte(r.Command)})
 	}
@@ -162,5 +162,36 @@ func TestLongTasksDoNotBlockInteractiveWork(t *testing.T) {
 			}
 			time.Sleep(time.Millisecond)
 		}
+	}
+}
+
+func TestGatewayDeadlineCancelsOrdinaryCommand(t *testing.T) {
+	h := newHub()
+	c, ctx := testDeviceSocket(t, h, "deadline", "linux", nil)
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.execute(ctx, "deadline", "sleep 30", time.Second)
+		done <- err
+	}()
+	f := readCommand(t, ctx, c)
+	cancel := readCommand(t, ctx, c)
+	if cancel.Type != "cancel_task" || cancel.TaskID != f.TaskID {
+		t.Fatalf("cancel frame: %+v", cancel)
+	}
+	if err := <-done; err == nil || err.Error() != "execution timed out; status unknown" {
+		t.Fatalf("timeout: %v", err)
+	}
+	sendTerminal(t, ctx, c, wire.Envelope{Type: "result", TaskID: f.TaskID, Error: "task cancelled"})
+	for {
+		h.mu.Lock()
+		n := len(h.pending)
+		h.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		if ctx.Err() != nil {
+			t.Fatal("timeout retained pending slot after ack")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

@@ -9,24 +9,24 @@ import (
 
 const (
 	DefaultSlots = 4
-	MaxSlots = 16
-	MaxWaiting = 32
-	QueueWait = 15 * time.Second
+	MaxSlots     = 16
+	MaxWaiting   = 32
+	QueueWait    = 15 * time.Second
 )
 
 var (
-	ErrFull = errors.New("device queue full")
-	ErrTimeout = errors.New("device queue wait timed out")
-	ErrCancelled = errors.New("task cancelled before dispatch")
+	ErrFull         = errors.New("device queue full")
+	ErrTimeout      = errors.New("device queue wait timed out")
+	ErrCancelled    = errors.New("task cancelled before dispatch")
 	ErrDisconnected = errors.New("device disconnected before dispatch")
-	ErrCapacity = errors.New("agent capacity exceeded")
+	ErrCapacity     = errors.New("agent capacity exceeded")
 )
 
 type gate chan struct{}
 
 type Pool struct {
 	commands, tasks, files, probes, captures gate
-	waiters gate
+	waiters                                  gate
 }
 
 func New(slots int) *Pool {
@@ -35,9 +35,11 @@ func New(slots int) *Pool {
 	}
 	return &Pool{
 		commands: make(gate, slots),
-		tasks: make(gate, max(1, slots-1)),
-		files: make(gate, 1), probes: make(gate, 1), captures: make(gate, 1),
-		waiters: make(gate, MaxWaiting),
+		tasks:    make(gate, max(1, slots-1)),
+		files:    make(gate, 1),
+		probes:   make(gate, 1),
+		captures: make(gate, 1),
+		waiters:  make(gate, MaxWaiting),
 	}
 }
 

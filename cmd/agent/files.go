@@ -141,7 +141,7 @@ func (s *fileTransfers) start(f, reply wire.Envelope) (wire.Envelope, error) {
 	}
 	s.uploads[f.TransferID] = &uploadState{
 		file: file, temp: file.Name(), path: path, size: f.Size,
-		sha256: f.SHA256, hash: sha256.New(),
+		sha256: f.SHA256, hash: sha256.New(), updatedAt: time.Now(),
 	}
 	reply.Path = path
 	reply.Size = f.Size
@@ -191,6 +191,7 @@ func (s *fileTransfers) write(f, reply wire.Envelope) (wire.Envelope, error) {
 		}
 		u.written += length
 	}
+	u.updatedAt = time.Now()
 	reply.Offset = u.written
 	reply.Size = u.size
 	return reply, nil

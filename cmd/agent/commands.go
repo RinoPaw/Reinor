@@ -25,7 +25,7 @@ func commandSlots() (int, error) {
 // Registration happens on the reader before the worker starts, so the next
 // frame can cancel even a command that hasn't launched its shell yet.
 type commands struct {
-	mu sync.Mutex
+	mu     sync.Mutex
 	active map[string]context.CancelFunc
 }
 

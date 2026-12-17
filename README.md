@@ -33,6 +33,13 @@ Reinor is a standalone **Model Context Protocol (MCP)** application for managing
 
 Some internal identifiers, persisted paths, service names, and default deployment URLs still use historical RinoMesh names so existing deployed clients keep working. These are **application compatibility details**, not a dependency on the retired Rino-Network repository. A later change can make the OAuth public origin configurable without changing the current deployment implicitly.
 
+## Concurrency and upgrades
+
+Upgrade Agents before the Gateway. The Gateway requires Agents to report
+their command capacity on connection. Each device defaults to four commands
+with a separate file, capture and probe limit. See [task execution](docs/tasks.md)
+for queue limits, cancellation and REINOR_COMMAND_SLOTS.
+
 ## Development
 
 Go 1.25 or later.
