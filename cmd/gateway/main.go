@@ -294,6 +294,8 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 			return wire.Envelope{}, err
 		}
 	}
+	ctx, stop := dispatchContext(ctx)
+	defer stop()
 	release, err := a.pool.Wait(ctx, request.Type, cancelTask, a.done)
 	if err != nil {
 		return wire.Envelope{}, err
@@ -629,7 +631,7 @@ func main() {
 			&mcp.ImageContent{MIMEType: r.MIMEType, Data: r.Data},
 		}}, nil, nil
 	})
-	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return m }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	handler := newMCPHandler(m)
 	joinDB := gatewayEnv("REINOR_JOIN_DB")
 	if joinDB == "" {
 		joinDB = "/tmp/rinomesh-joins.json"
