@@ -19,6 +19,7 @@ import (
 
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/desktop"
+	"github.com/RinoPaw/Reinor/internal/dispatch"
 	"github.com/RinoPaw/Reinor/internal/wire"
 	"github.com/coder/websocket"
 )
@@ -115,6 +116,7 @@ func executeWithProgress(parent context.Context, f wire.Envelope, progress func(
 	ctx, cancel := context.WithTimeout(parent, time.Duration(ms)*time.Millisecond)
 	defer cancel()
 	cmd := agentShellCommand(ctx, f.Command)
+	prepareCommand(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	var killed atomic.Bool
 	kill := cmd.Cancel
@@ -170,7 +172,7 @@ func executeWithProgress(parent context.Context, f wire.Envelope, progress func(
 	reply.ExitCode = exitCode(err)
 	reply.Stdout = out.snapshot()
 	reply.Stderr = errout.snapshot()
-	if err != nil && errors.Is(ctx.Err(), context.Canceled) && f.Type == "execute_task" && (killed.Load() || !started) {
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) && (killed.Load() || !started) {
 		reply.Error = "task cancelled"
 	} else if errors.Is(ctx.Err(), context.DeadlineExceeded) && (f.Type != "execute_task" || err != nil) {
 		reply.Error = "execution deadline exceeded"
@@ -222,6 +224,11 @@ func captureScreen(f wire.Envelope) wire.Envelope {
 }
 
 func session(parent context.Context, url, id, token string) error {
+	slots, err := commandSlots()
+	if err != nil {
+		return err
+	}
+	pool := dispatch.New(slots)
 	header := http.Header{"Authorization": []string{"Bearer " + token}}
 	ctx, stop := context.WithTimeout(parent, 15*time.Second)
 	c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header})
@@ -235,20 +242,17 @@ func session(parent context.Context, url, id, token string) error {
 	if err != nil {
 		return fmt.Errorf("collect device capabilities: %w", err)
 	}
-	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", DeviceID: id, OS: runtime.GOOS, Capabilities: capabilities, Feature: "file-v1"})
+	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", DeviceID: id, OS: runtime.GOOS, Capabilities: capabilities, Feature: "file-v1", CommandSlots: uint32(slots)})
 	if err := c.Write(parent, websocket.MessageBinary, hello); err != nil {
 		return err
 	}
 	log.Printf("connected to gateway device=%s", id)
 	var writeMu sync.Mutex
-	busy := make(chan struct{}, 1)
+	var running commands
 	streamBusy := make(chan struct{}, 1)
 	var streamMu sync.Mutex
 	var streamID string
 	var streamCancel context.CancelFunc
-	var taskMu sync.Mutex
-	var activeTaskID string
-	var activeTaskCancel context.CancelFunc
 	files := newFileTransfers()
 	defer files.closeAll()
 	connection, closeConn := context.WithCancel(parent)
@@ -311,11 +315,7 @@ func session(parent context.Context, url, id, token string) error {
 			return err
 		}
 		if f.Type == "cancel_task" {
-			taskMu.Lock()
-			if activeTaskID == f.TaskID && activeTaskCancel != nil {
-				activeTaskCancel()
-			}
-			taskMu.Unlock()
+			running.cancel(f.TaskID)
 			continue
 		}
 		if f.Type == "file_v2_cancel" {
@@ -363,53 +363,53 @@ func session(parent context.Context, url, id, token string) error {
 		if f.Type != "execute" && f.Type != "execute_task" && f.Type != "capture_screen" && f.Type != "get_capabilities" && !strings.HasPrefix(f.Type, "file_") {
 			continue
 		}
-		select {
-		case busy <- struct{}{}:
-			execCtx := connection
-			stopTask := func() {}
-			if f.Type == "execute_task" {
-				execCtx, stopTask = context.WithCancel(connection)
-				taskMu.Lock()
-				activeTaskID = f.TaskID
-				activeTaskCancel = stopTask
-				taskMu.Unlock()
-			}
-			go func(f wire.Envelope, execCtx context.Context, stopTask context.CancelFunc) {
-				defer func() {
-					if f.Type == "execute_task" {
-						stopTask()
-						taskMu.Lock()
-						activeTaskID = ""
-						activeTaskCancel = nil
-						taskMu.Unlock()
-					}
-					<-busy
-				}()
-				var reply wire.Envelope
-				switch f.Type {
-				case "capture_screen":
-					reply = captureScreen(f)
-				case "get_capabilities":
-					reply = capabilitySnapshot(f.TaskID)
-				default:
-					if strings.HasPrefix(f.Type, "file_") {
-						reply = files.handle(f)
-					} else {
-						reply = executeWithProgress(execCtx, f, send)
-					}
-				}
-				if err := send(reply); err != nil {
-					log.Printf("send result: %v", err)
-					_ = c.CloseNow()
-				}
-			}(f, execCtx, stopTask)
-		default:
+		release, err := pool.Try(f.Type)
+		if err != nil {
 			kind := "result"
-			if strings.HasPrefix(f.Type, "file_") {
-				kind = "file_result"
+			switch f.Type {
+			case "capture_screen":
+				kind = "capture_result"
+			case "get_capabilities":
+				kind = "capabilities_result"
+			default:
+				if strings.HasPrefix(f.Type, "file_") {
+					kind = "file_result"
+				}
 			}
-			_ = send(wire.Envelope{Type: kind, TaskID: f.TaskID, Error: "device busy"})
+			_ = send(wire.Envelope{Type: kind, TaskID: f.TaskID, Error: err.Error()})
+			continue
 		}
+		execCtx := connection
+		var finish func()
+		if f.Type == "execute" || f.Type == "execute_task" {
+			var ok bool
+			execCtx, finish, ok = running.start(connection, f.TaskID)
+			if !ok {
+				release()
+				_ = send(wire.Envelope{Type: "result", TaskID: f.TaskID, Error: "missing or duplicate task ID"})
+				continue
+			}
+		}
+		go func() {
+			var reply wire.Envelope
+			switch f.Type {
+			case "capture_screen":
+				reply = captureScreen(f)
+			case "get_capabilities":
+				reply = capabilitySnapshot(f.TaskID)
+			case "execute", "execute_task":
+				reply = executeWithProgress(execCtx, f, send)
+				finish()
+			default:
+				reply = files.handle(f)
+			}
+			// A terminal frame authorizes the next request immediately.
+			release()
+			if err := send(reply); err != nil {
+				log.Printf("send result: %v", err)
+				_ = c.CloseNow()
+			}
+		}()
 	}
 }
 func main() {

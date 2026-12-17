@@ -34,7 +34,7 @@ func testDeviceSocket(t *testing.T, h *hub, id, osName string, statuses []capabi
 	if err != nil {
 		t.Fatal(err)
 	}
-	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", DeviceID: id, OS: osName, Capabilities: payload})
+	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", CommandSlots: 4, DeviceID: id, OS: osName, Feature: "file-v1", Capabilities: payload})
 	if err := conn.Write(ctx, websocket.MessageBinary, hello); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestGatewayRejectsMissingCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.CloseNow()
-	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", DeviceID: "missing-caps", OS: "windows"})
+	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", CommandSlots: 4, DeviceID: "missing-caps", OS: "windows"})
 	if err := conn.Write(ctx, websocket.MessageBinary, hello); err != nil {
 		t.Fatal(err)
 	}

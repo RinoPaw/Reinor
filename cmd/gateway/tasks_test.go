@@ -45,7 +45,7 @@ func testTaskRoundTrip(t *testing.T, cancelTask bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", DeviceID: "task-test", OS: "linux", Capabilities: caps})
+	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", CommandSlots: 4, DeviceID: "task-test", OS: "linux", Capabilities: caps})
 	if err = c.Write(ctx, websocket.MessageBinary, hello); err != nil {
 		t.Fatal(err)
 	}

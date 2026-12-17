@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -55,56 +54,17 @@ func newRequestID() (string, error) {
 // that explicitly advertises file-v1 receives file operations, so older
 // deployed agents fail fast instead of silently timing out.
 func (h *hub) fileRequest(ctx context.Context, deviceID string, frame wire.Envelope) (wire.Envelope, error) {
-	if !validDeviceID.MatchString(deviceID) {
-		return wire.Envelope{}, errors.New("invalid device_id")
-	}
-	h.mu.Lock()
-	a := h.agents[deviceID]
-	h.mu.Unlock()
-	if a == nil {
-		return wire.Envelope{}, errors.New("device offline")
-	}
-	if !a.fileTransfer {
-		return wire.Envelope{}, errors.New("agent has no file-v1 capability; update the agent first")
-	}
-	if !a.reserve() {
-		return wire.Envelope{}, errors.New("device busy")
-	}
-	defer a.release()
-
-	id, err := newRequestID()
+	r, err := h.dispatch(ctx, deviceID, frame, 30*time.Second)
 	if err != nil {
-		return wire.Envelope{}, err
+		return r, err
 	}
-	frame.TaskID = id
-	response := make(chan wire.Envelope, 1)
-	h.mu.Lock()
-	h.pending[id] = pending{agent: a, ch: response}
-	h.mu.Unlock()
-	defer func() { h.mu.Lock(); delete(h.pending, id); h.mu.Unlock() }()
-
-	sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	err = a.send(sendCtx, frame)
-	cancel()
-	if err != nil {
-		return wire.Envelope{}, fmt.Errorf("dispatch failed; operation status unknown: %w", err)
+	if r.Error != "" {
+		return r, errors.New(r.Error)
 	}
-	timer := time.NewTimer(30 * time.Second)
-	defer timer.Stop()
-	select {
-	case r := <-response:
-		if r.Error != "" {
-			return r, errors.New(r.Error)
-		}
-		if r.Type != "file_result" {
-			return wire.Envelope{}, errors.New("invalid agent response type")
-		}
-		return r, nil
-	case <-timer.C:
-		return wire.Envelope{}, errors.New("file operation timed out; status unknown")
-	case <-ctx.Done():
-		return wire.Envelope{}, fmt.Errorf("request canceled; file operation status unknown: %w", ctx.Err())
+	if r.Type != "file_result" {
+		return wire.Envelope{}, errors.New("invalid agent response type")
 	}
+	return r, nil
 }
 
 func registerFileTools(m *mcp.Server, h *hub, reg *operation.Registry) {

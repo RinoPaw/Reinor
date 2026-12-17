@@ -153,11 +153,6 @@ func (s *Store) Begin(r Record) error {
 	if _, ok := s.records[r.ID]; ok {
 		return errors.New("duplicate task ID")
 	}
-	for _, v := range s.records {
-		if v.DeviceID == r.DeviceID && v.Status.Active() {
-			return errors.New("device already has an active task")
-		}
-	}
 	r.Status = Pending
 	r.CreatedAt = time.Now().UTC()
 	r.UpdatedAt = r.CreatedAt

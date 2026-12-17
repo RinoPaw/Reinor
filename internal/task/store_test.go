@@ -15,8 +15,8 @@ func TestLifecycle(t *testing.T) {
 	if err = s.Begin(Record{ID: id, DeviceID: "pc", TimeoutSeconds: 300}); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Begin(Record{ID: strings.Repeat("b", 32), DeviceID: "pc", TimeoutSeconds: 300}); err == nil {
-		t.Fatal("accepted parallel task")
+	if err = s.Begin(Record{ID: id, DeviceID: "pc", TimeoutSeconds: 300}); err == nil {
+		t.Fatal("accepted duplicate task ID")
 	}
 	if err = s.Update(id, Dispatched, nil, "", "", ""); err != nil {
 		t.Fatal(err)
@@ -135,5 +135,26 @@ func TestLegacyTextRecord(t *testing.T) {
 	r, err := decodeRecord([]byte(`{"task_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","stdout":"legacy text"}`))
 	if err != nil || r.Stdout != "legacy text" {
 		t.Fatal("legacy record incompatible", err)
+	}
+}
+
+func TestParallelTasksCancelIndependently(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	for _, id := range []string{a, b} {
+		if err := s.Begin(Record{ID: id, DeviceID: "pc", TimeoutSeconds: 10}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.RequestCancel(a); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.CancelSignal(b):
+		t.Fatal("cancelled unrelated task")
+	default:
 	}
 }

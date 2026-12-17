@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/RinoPaw/Reinor/internal/capability"
+	"github.com/RinoPaw/Reinor/internal/dispatch"
 	"github.com/RinoPaw/Reinor/internal/oauthlocal"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/task"
@@ -54,8 +53,8 @@ type agent struct {
 	id, os             string
 	conn               *websocket.Conn
 	writeMu            sync.Mutex
-	busyMu             sync.Mutex
-	busy               bool
+	pool               *dispatch.Pool
+	done               chan struct{}
 	connected          time.Time
 	temporaryID        string
 	temporaryExpiresAt time.Time
@@ -76,16 +75,11 @@ func (a *agent) send(ctx context.Context, frame wire.Envelope) error {
 	defer a.writeMu.Unlock()
 	return a.conn.Write(ctx, websocket.MessageBinary, b)
 }
-func (a *agent) reserve() bool {
-	a.busyMu.Lock()
-	defer a.busyMu.Unlock()
-	if a.busy {
-		return false
-	}
-	a.busy = true
-	return true
+func (a *agent) cancelCommand(id string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return a.send(ctx, wire.Envelope{Type: "cancel_task", TaskID: id})
 }
-func (a *agent) release() { a.busyMu.Lock(); a.busy = false; a.busyMu.Unlock() }
 
 type pending struct {
 	agent    *agent
@@ -114,6 +108,7 @@ func (h *hub) register(a *agent) {
 	log.Printf("agent online id=%s os=%s", a.id, a.os)
 }
 func (h *hub) remove(a *agent) {
+	close(a.done)
 	h.mu.Lock()
 	if h.agents[a.id] == a {
 		delete(h.agents, a.id)
@@ -155,6 +150,7 @@ func (h *hub) list() []map[string]any {
 		item := map[string]any{"device_id": id, "os": osName, "online": false}
 		if a := h.agents[id]; a != nil {
 			item["online"] = true
+			item["command_slots"] = a.pool.Slots()
 			item["connected_at"] = a.connected.UTC().Format(time.RFC3339)
 			if a.temporaryID != "" {
 				item["temporary_request_id"] = a.temporaryID
@@ -244,15 +240,18 @@ func (h *hub) capture(ctx context.Context, deviceID string, maxWidth, quality ui
 }
 
 func (h *hub) dispatch(ctx context.Context, deviceID string, request wire.Envelope, timeout time.Duration) (wire.Envelope, error) {
-	return h.dispatchTarget(ctx, deviceID, request, timeout, nil, nil, nil)
+	return h.dispatchTarget(ctx, deviceID, request, timeout, nil, nil, nil, nil)
 }
-func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.Envelope, timeout time.Duration, expected *agent, cancelTask <-chan struct{}, onProgress func(wire.Envelope)) (wire.Envelope, error) {
+func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.Envelope, timeout time.Duration, expected *agent, cancelTask <-chan struct{}, onDispatch func() error, onProgress func(wire.Envelope)) (wire.Envelope, error) {
 	if !validDeviceID.MatchString(deviceID) {
 		return wire.Envelope{}, errors.New("invalid device_id")
 	}
+	file := strings.HasPrefix(request.Type, "file_")
 	maxTimeout := 20 * time.Second
 	if request.Type == "execute_task" {
 		maxTimeout = time.Hour
+	} else if file {
+		maxTimeout = 30 * time.Second
 	}
 	if timeout <= 0 || timeout > maxTimeout {
 		timeout = 20 * time.Second
@@ -284,42 +283,101 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 		}
 		return wire.Envelope{}, &capabilityDispatchError{Code: code, Message: "desktop capture unavailable on device"}
 	}
-	if !a.reserve() {
-		return wire.Envelope{}, errors.New("device busy")
+	if file && !a.fileTransfer {
+		return wire.Envelope{}, errors.New("agent has no file-v1 capability; update the agent first")
 	}
-	defer a.release()
 	id := request.TaskID
 	if id == "" {
-		buf := make([]byte, 16)
-		if _, err := rand.Read(buf); err != nil {
+		var err error
+		id, err = newRequestID()
+		if err != nil {
 			return wire.Envelope{}, err
 		}
-		id = hex.EncodeToString(buf)
+	}
+	release, err := a.pool.Wait(ctx, request.Type, cancelTask, a.done)
+	if err != nil {
+		return wire.Envelope{}, err
 	}
 	response := make(chan wire.Envelope, 1)
 	var progress chan wire.Envelope
 	if onProgress != nil {
 		progress = make(chan wire.Envelope, 1)
 	}
+	// Do not move queued work to a replacement connection, or dispatch on
+	// a session that expired or was revoked while we were waiting.
 	h.mu.Lock()
+	if h.agents[deviceID] != a || a.revoked || (a.temporaryID != "" && !time.Now().Before(a.temporaryExpiresAt)) {
+		h.mu.Unlock()
+		release()
+		return wire.Envelope{}, dispatch.ErrDisconnected
+	}
+	if _, exists := h.pending[id]; exists {
+		h.mu.Unlock()
+		release()
+		return wire.Envelope{}, errors.New("duplicate pending task ID")
+	}
 	h.pending[id] = pending{agent: a, ch: response, progress: progress}
 	h.mu.Unlock()
-	defer func() { h.mu.Lock(); delete(h.pending, id); h.mu.Unlock() }()
+	cleanup := func() {
+		h.mu.Lock()
+		delete(h.pending, id)
+		h.mu.Unlock()
+		release()
+	}
+	detached := false
+	defer func() {
+		if !detached {
+			cleanup()
+		}
+	}()
+	if onDispatch != nil {
+		if err := onDispatch(); err != nil {
+			return wire.Envelope{}, err
+		}
+	}
 	select {
+	case <-ctx.Done():
+		return wire.Envelope{}, ctx.Err()
 	case <-cancelTask:
-		return wire.Envelope{}, errTaskCancelledBeforeDispatch
+		return wire.Envelope{}, dispatch.ErrCancelled
+	case <-a.done:
+		return wire.Envelope{}, dispatch.ErrDisconnected
 	default:
 	}
-	writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	request.TaskID = id
-	request.TimeoutMS = uint32(timeout.Milliseconds())
-	err := a.send(writeCtx, request)
+	wait := timeout
+	if !file {
+		request.TimeoutMS = uint32(timeout.Milliseconds())
+		wait += 5 * time.Second // allow the Agent to report its own deadline
+	}
+	// Cancelling a WebSocket write would close the shared connection. Once
+	// committed to sending, use an independent deadline and cancel by ID.
+	writeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	err = a.send(writeCtx, request)
 	cancel()
 	if err != nil {
 		return wire.Envelope{}, fmt.Errorf("dispatch failed; status unknown: %w", err)
 	}
-	timer := time.NewTimer(timeout + 5*time.Second)
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
+	cancelSent := false
+	abandon := func() {
+		// Keep the slot until the Agent confirms completion or disconnects.
+		// The number of drainers is bounded by the negotiated slot count.
+		detached = true
+		go func() {
+			defer cleanup()
+			if !cancelSent && (request.Type == "execute" || request.Type == "execute_task") {
+				if err := a.cancelCommand(id); err != nil {
+					log.Printf("cancel delivery failed device=%s task=%s: %v", deviceID, id, err)
+				}
+			}
+			select {
+			case <-response:
+			case <-a.done:
+			}
+		}()
+	}
 	for {
 		select {
 		case r := <-response:
@@ -335,15 +393,19 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 			onProgress(v)
 		case <-cancelTask:
 			cancelTask = nil
-			cancelCtx, stop := context.WithTimeout(ctx, 5*time.Second)
-			err := a.send(cancelCtx, wire.Envelope{Type: "cancel_task", TaskID: id})
-			stop()
-			if err != nil {
+			cancelSent = true
+			if err := a.cancelCommand(id); err != nil {
+				abandon()
 				return wire.Envelope{}, fmt.Errorf("cancel delivery failed; execution status unknown: %w", err)
 			}
 		case <-timer.C:
+			abandon()
+			if file {
+				return wire.Envelope{}, errors.New("file operation timed out; status unknown")
+			}
 			return wire.Envelope{}, errors.New("execution timed out; status unknown")
 		case <-ctx.Done():
+			abandon()
 			return wire.Envelope{}, fmt.Errorf("request canceled; execution status unknown: %w", ctx.Err())
 		}
 	}
@@ -379,6 +441,10 @@ func (h *hub) serveAgent(w http.ResponseWriter, r *http.Request, token string, j
 		_ = c.Close(websocket.StatusPolicyViolation, "invalid hello")
 		return
 	}
+	if hello.CommandSlots == 0 || hello.CommandSlots > dispatch.MaxSlots {
+		_ = c.Close(websocket.StatusPolicyViolation, "invalid command slots; upgrade Reinor Agent")
+		return
+	}
 	// Capability validation must precede consuming a one-use temporary ticket.
 
 	statuses, err := capability.Decode(hello.Capabilities)
@@ -399,7 +465,7 @@ func (h *hub) serveAgent(w http.ResponseWriter, r *http.Request, token string, j
 		}
 	}
 	now := time.Now()
-	a := &agent{id: hello.DeviceID, os: hello.OS, conn: c, connected: now, capabilities: statuses, capObserved: now, fileTransfer: hello.Feature == "file-v1"}
+	a := &agent{pool: dispatch.New(int(hello.CommandSlots)), done: make(chan struct{}), id: hello.DeviceID, os: hello.OS, conn: c, connected: now, capabilities: statuses, capObserved: now, fileTransfer: hello.Feature == "file-v1"}
 	if authorization.Mode == "temporary" {
 		a.temporaryID = authorization.ID
 		a.temporaryExpiresAt = authorization.ExpiresAt

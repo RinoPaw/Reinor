@@ -40,6 +40,7 @@ type Envelope struct {
 	SHA256         string
 	TransferID     string
 	Feature        string
+	CommandSlots   uint32
 }
 
 func str(b []byte, n protowire.Number, s string) []byte {
@@ -92,6 +93,7 @@ func Marshal(v Envelope) ([]byte, error) {
 	b = str(b, 25, v.SHA256)
 	b = str(b, 26, v.TransferID)
 	b = str(b, 27, v.Feature)
+	b = varint(b, 28, uint64(v.CommandSlots))
 	if len(b) > MaxFrame {
 		return nil, fmt.Errorf("protobuf frame too large: %d", len(b))
 	}
@@ -152,7 +154,7 @@ func Unmarshal(b []byte) (Envelope, error) {
 				out.Feature = string(val)
 			}
 			b = b[used:]
-		case 5, 8, 13, 14, 15, 16, 17, 18, 19, 23, 24:
+		case 5, 8, 13, 14, 15, 16, 17, 18, 19, 23, 24, 28:
 			if typ != protowire.VarintType {
 				return out, fmt.Errorf("bad wire type for field %d", field)
 			}
@@ -183,6 +185,11 @@ func Unmarshal(b []byte) (Envelope, error) {
 				out.Offset = val
 			case 24:
 				out.Size = val
+			case 28:
+				if val > 1<<32-1 {
+					return out, errors.New("invalid command slot count")
+				}
+				out.CommandSlots = uint32(val)
 			}
 			b = b[used:]
 		default:

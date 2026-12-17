@@ -15,13 +15,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/RinoPaw/Reinor/internal/capability"
+	"github.com/RinoPaw/Reinor/internal/dispatch"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/task"
 	"github.com/RinoPaw/Reinor/internal/wire"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
-
-var errTaskCancelledBeforeDispatch = errors.New("task cancelled before dispatch")
 
 type submitTaskArgs struct {
 	execArgs
@@ -69,8 +68,7 @@ func readTaskOutput(r task.Record, args taskOutputArgs) (taskOutputPage, error) 
 		NextOffset: end,
 		RetainedBytes: len(data),
 		EOF: end == len(data) && !r.Status.Active(),
-		// Older agents only retain 64 KiB. Exact truncation metadata is
-		// not present in their protocol, so treat the boundary as unknown.
+		// Persisted results may predate the current output limit.
 		MayBeTruncated: len(data) == 65536 || len(data) >= wire.MaxTaskOutput,
 		Status: r.Status,
 	}, nil
@@ -179,19 +177,28 @@ func runTask(h *hub, s *task.Store, a *agent, r task.Record, cmd string) {
 		}
 		return true
 	}
-	if !update(task.Dispatched, nil, "", "", "") {
-		return
+	dispatched := false
+	onDispatch := func() error {
+		if err := s.Update(r.ID, task.Dispatched, nil, "", "", ""); err != nil {
+			return err
+		}
+		dispatched = true
+		return nil
 	}
-	reply, err := h.dispatchTarget(context.Background(), r.DeviceID, wire.Envelope{Type: "execute_task", Command: cmd, TaskID: r.ID}, time.Duration(r.TimeoutSeconds)*time.Second, a, s.CancelSignal(r.ID), func(v wire.Envelope) {
+	reply, err := h.dispatchTarget(context.Background(), r.DeviceID, wire.Envelope{Type: "execute_task", Command: cmd, TaskID: r.ID}, time.Duration(r.TimeoutSeconds)*time.Second, a, s.CancelSignal(r.ID), onDispatch, func(v wire.Envelope) {
 		if err := s.UpdateProgress(r.ID, string(v.Stdout), string(v.Stderr)); err != nil {
 			log.Printf("persist task progress %s: %v", r.ID, err)
 		}
 	})
-	if errors.Is(err, errTaskCancelledBeforeDispatch) {
+	if errors.Is(err, dispatch.ErrCancelled) {
 		update(task.Cancelled, nil, "", "", err.Error())
 		return
 	}
 	if err != nil {
+		if !dispatched || errors.Is(err, dispatch.ErrDisconnected) {
+			update(task.Failed, nil, "", "", err.Error())
+			return
+		}
 		update(task.Unknown, nil, "", "", err.Error())
 		return
 	}

@@ -28,7 +28,7 @@ func dialTemporaryTestAgent(t *testing.T, url, device, secret string) *websocket
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := wire.Marshal(wire.Envelope{Type: "hello", DeviceID: device, OS: "windows", Capabilities: payload})
+	msg, err := wire.Marshal(wire.Envelope{Type: "hello", CommandSlots: 4, DeviceID: device, OS: "windows", Capabilities: payload})
 	if err != nil {
 		t.Fatal(err)
 	}
