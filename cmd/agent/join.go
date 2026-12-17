@@ -7,7 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"math/rand/v2"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"os"
@@ -191,7 +191,7 @@ func joinMain(args []string) error {
 				}
 			}
 			log.Printf("join connection lost: %v; retrying", err)
-			time.Sleep(backoff + time.Duration(rand.Int64N(int64(backoff/2+1))))
+			time.Sleep(backoff + time.Duration(rand.Int63n(int64(backoff/2+1))))
 			if backoff < 30*time.Second {
 				backoff *= 2
 				if backoff > 30*time.Second {

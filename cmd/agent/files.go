@@ -165,7 +165,7 @@ func (s *fileTransfers) write(f, reply wire.Envelope) (wire.Envelope, error) {
 		return reply, errors.New("file chunk exceeds 128 KiB")
 	}
 	length := uint64(len(f.Data))
-	if f.Offset > u.written || length > u.size-min(f.Offset, u.size) {
+	if f.Offset > u.written || f.Offset > u.size || length > u.size-f.Offset {
 		return reply, errors.New("invalid chunk offset or length")
 	}
 	if f.Offset < u.written {

@@ -7,7 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"math/rand/v2"
+	"math/rand"
 	"net"
 	"net/http"
 	"net/url"
@@ -170,7 +170,7 @@ func reconnectEnrolled(ctx context.Context, ws string, saved joinCredential, con
 		}
 		// Do not print credentials or raw remote responses in lifecycle logs.
 		log.Printf("Gateway disconnected (error=%t); reconnecting", err != nil)
-		delay := backoff + time.Duration(rand.Int64N(int64(backoff/2+1)))
+		delay := backoff + time.Duration(rand.Int63n(int64(backoff/2+1)))
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -178,7 +178,10 @@ func reconnectEnrolled(ctx context.Context, ws string, saved joinCredential, con
 			return nil
 		case <-timer.C:
 		}
-		backoff = min(backoff*2, 30*time.Second)
+		backoff *= 2
+		if backoff > 30*time.Second {
+			backoff = 30 * time.Second
+		}
 	}
 	return nil
 }

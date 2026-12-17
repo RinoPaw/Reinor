@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -13,7 +14,7 @@ import (
 
 func TestCommandRegistrationAndCleanup(t *testing.T) {
 	var c commands
-	conn, disconnect := context.WithCancel(t.Context())
+	conn, disconnect := context.WithCancel(context.Background())
 	defer disconnect()
 	a, doneA, _ := c.start(conn, "a")
 	b, doneB, _ := c.start(conn, "b")
@@ -50,16 +51,17 @@ func TestCancelOrdinaryCommandAndChild(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell fixture")
 	}
-	t.Chdir(t.TempDir())
-	ctx, cancel := context.WithCancel(t.Context())
+	dir := t.TempDir()
+	t.Setenv("REINOR_TEST_DIR", dir)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan wire.Envelope, 1)
 	go func() {
-		done <- executeWithContext(ctx, wire.Envelope{Type: "execute", Command: "(echo ready > ready; sleep 1; echo leaked > leaked) & wait", TimeoutMS: 10000})
+		done <- executeWithContext(ctx, wire.Envelope{Type: "execute", Command: `cd "$REINOR_TEST_DIR" || exit 1; (echo ready > ready; sleep 1; echo leaked > leaked) & wait`, TimeoutMS: 10000})
 	}()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		if _, err := os.Stat("ready"); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -72,7 +74,7 @@ func TestCancelOrdinaryCommandAndChild(t *testing.T) {
 		t.Fatalf("cancel: %+v", r)
 	}
 	time.Sleep(1100 * time.Millisecond)
-	if _, err := os.Stat("leaked"); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(dir, "leaked")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("descendant remained alive after cancellation")
 	}
 }
