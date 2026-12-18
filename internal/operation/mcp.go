@@ -2,6 +2,8 @@ package operation
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -32,7 +34,9 @@ func (r *Registry) call(ctx context.Context, req *mcp.CallToolRequest, effect Ef
 		return failure("WRONG_ENTRYPOINT", "use the entrypoint matching the operation effect"), nil
 	}
 	if args.Revision != d.Revision {
-		return failure("STALE_REVISION", "rediscover the operation before calling"), nil
+		res = success(map[string]any{"code": "STALE_REVISION", "error": "review current definition before resubmitting", "current": d})
+		res.IsError = true
+		return res, nil
 	}
 	inner := *req
 	params := *req.Params
@@ -43,7 +47,14 @@ func (r *Registry) call(ctx context.Context, req *mcp.CallToolRequest, effect Ef
 }
 func (r *Registry) Install(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{Name: "discover", Description: "Discover Gateway operations. No filters returns an index; filter by namespace or operation for full input schemas and revisions. Device availability is advisory. Use query for read operations and invoke for actions.", Annotations: annotations(true)}, func(_ context.Context, _ *mcp.CallToolRequest, args DiscoverArgs) (*mcp.CallToolResult, any, error) {
-		return success(map[string]any{"operations": r.Discover(args)}), nil, nil
+		defs := r.Discover(args)
+		data, _ := json.Marshal(defs)
+		digest := sha256.Sum256(data)
+		revision := hex.EncodeToString(digest[:])
+		if args.IfRevision == revision {
+			return success(map[string]any{"catalog_revision": revision, "unchanged": true}), nil, nil
+		}
+		return success(map[string]any{"operations": defs, "catalog_revision": revision}), nil, nil
 	})
 	schema := &jsonschema.Schema{Type: "object", Properties: map[string]*jsonschema.Schema{"operation": {Type: "string"}, "revision": {Type: "string"}, "arguments": {Type: "object"}}, Required: []string{"operation", "revision", "arguments"}, AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}}}
 	for _, effect := range []Effect{Read, Action} {

@@ -18,3 +18,5 @@ dist/
 coverage/
 *.local.json
 joined-*.json
+
+/internal/ui/bridge.jar

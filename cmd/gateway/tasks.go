@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
-	"encoding/json"
-	"encoding/hex"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log"
 	"strings"
@@ -24,7 +24,7 @@ import (
 
 type submitTaskArgs struct {
 	execArgs
-	TimeoutSeconds int `json:"timeout_seconds,omitempty" jsonschema:"Execution deadline in seconds (1-3600; default 300)"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"Execution deadline in seconds (1-3600; default 300)"`
 	IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"Client-generated unique random key (16-128 bytes), reused only for retries of the same request"`
 }
 type taskIDArgs struct {
@@ -33,17 +33,17 @@ type taskIDArgs struct {
 type taskOutputArgs struct {
 	TaskID string `json:"task_id"`
 	Stream string `json:"stream" jsonschema:"stdout or stderr"`
-	Offset int `json:"offset,omitempty" jsonschema:"Byte offset in the retained stream"`
-	Limit int `json:"limit,omitempty" jsonschema:"Maximum bytes per page (1-65536; default 32768)"`
+	Offset int    `json:"offset,omitempty" jsonschema:"Byte offset in the retained stream"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum bytes per page (1-65536; default 32768)"`
 }
 
 type taskOutputPage struct {
-	DataBase64 string `json:"data_base64"`
-	NextOffset int `json:"next_offset"`
-	RetainedBytes int `json:"retained_bytes"`
-	EOF bool `json:"eof"`
-	MayBeTruncated bool `json:"may_be_truncated"`
-	Status task.Status `json:"status"`
+	DataBase64     string      `json:"data_base64"`
+	NextOffset     int         `json:"next_offset"`
+	RetainedBytes  int         `json:"retained_bytes"`
+	EOF            bool        `json:"eof"`
+	MayBeTruncated bool        `json:"may_be_truncated"`
+	Status         task.Status `json:"status"`
 }
 
 func readTaskOutput(r task.Record, args taskOutputArgs) (taskOutputPage, error) {
@@ -62,15 +62,15 @@ func readTaskOutput(r task.Record, args taskOutputArgs) (taskOutputPage, error) 
 	if args.Offset < 0 || args.Offset > len(data) || args.Limit < 1 || args.Limit > 65536 {
 		return taskOutputPage{}, errors.New("invalid output offset or limit")
 	}
-	end := min(args.Offset + args.Limit, len(data))
+	end := min(args.Offset+args.Limit, len(data))
 	return taskOutputPage{
-		DataBase64: base64.StdEncoding.EncodeToString([]byte(data[args.Offset:end])),
-		NextOffset: end,
+		DataBase64:    base64.StdEncoding.EncodeToString([]byte(data[args.Offset:end])),
+		NextOffset:    end,
 		RetainedBytes: len(data),
-		EOF: end == len(data) && !r.Status.Active(),
+		EOF:           end == len(data) && !r.Status.Active(),
 		// Persisted results may predate the current output limit.
 		MayBeTruncated: len(data) == 65536 || len(data) >= wire.MaxTaskOutput,
-		Status: r.Status,
+		Status:         r.Status,
 	}, nil
 }
 
@@ -185,7 +185,12 @@ func runTask(h *hub, s *task.Store, a *agent, r task.Record, cmd string) {
 		dispatched = true
 		return nil
 	}
-	reply, err := h.dispatchTarget(context.Background(), r.DeviceID, wire.Envelope{Type: "execute_task", Command: cmd, TaskID: r.ID}, time.Duration(r.TimeoutSeconds)*time.Second, a, s.CancelSignal(r.ID), onDispatch, func(v wire.Envelope) {
+	request := wire.Envelope{Type: "execute_task", Command: cmd, TaskID: r.ID}
+	if h.canLookup(a) {
+		request.Feature = "receipt-v1"
+		request.TransferID = receiptKey(r)
+	}
+	reply, err := h.dispatchTarget(context.Background(), r.DeviceID, request, time.Duration(r.TimeoutSeconds)*time.Second, a, s.CancelSignal(r.ID), onDispatch, func(v wire.Envelope) {
 		if err := s.UpdateProgress(r.ID, string(v.Stdout), string(v.Stderr)); err != nil {
 			log.Printf("persist task progress %s: %v", r.ID, err)
 		}
@@ -210,6 +215,9 @@ func runTask(h *hub, s *task.Store, a *agent, r task.Record, cmd string) {
 		update(task.Unknown, nil, "", "", "unexpected task response")
 		return
 	}
+	update(finalStatus(reply), &reply.ExitCode, string(reply.Stdout), string(reply.Stderr), reply.Error)
+}
+func finalStatus(reply wire.Envelope) task.Status {
 	status := task.Succeeded
 	if reply.Error == "task cancelled" {
 		status = task.Cancelled
@@ -218,7 +226,41 @@ func runTask(h *hub, s *task.Store, a *agent, r task.Record, cmd string) {
 	} else if reply.Error != "" || reply.ExitCode != 0 {
 		status = task.Failed
 	}
-	update(status, &reply.ExitCode, string(reply.Stdout), string(reply.Stderr), reply.Error)
+	return status
+}
+func receiptKey(r task.Record) string { return r.ID + "-" + r.CreatedAt.UTC().Format(time.RFC3339Nano) }
+func (h *hub) canLookup(a *agent) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if a == nil || a.temporaryID != "" || a.revoked {
+		return false
+	}
+	v, _ := capability.Find(a.capabilities, capability.Receipt)
+	return v.Available
+}
+func (h *hub) reconcile(ctx context.Context, s *task.Store, r task.Record) task.Record {
+	if r.Status != task.Unknown || time.Since(r.UpdatedAt) > 15*time.Minute {
+		return r
+	}
+	h.mu.Lock()
+	a := h.agents[r.DeviceID]
+	h.mu.Unlock()
+	if !h.canLookup(a) {
+		return r
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	q := wire.Envelope{Type: "task_lookup", Command: r.ID, TransferID: receiptKey(r)}
+	v, err := h.dispatchTarget(ctx, r.DeviceID, q, 3*time.Second, a, nil, nil, nil)
+	if err == nil && v.Type == "result" && v.Feature == "receipt-v1" && v.TransferID == q.TransferID {
+		if err = s.Reconcile(r, finalStatus(v), v.ExitCode, string(v.Stdout), string(v.Stderr), v.Error); err != nil {
+			log.Printf("receipt rejected for task %s: %v", r.ID, err)
+		}
+		if updated, ok := s.Get(r.ID); ok {
+			return updated
+		}
+	}
+	return r
 }
 func registerTaskTools(m *mcp.Server, h *hub, s *task.Store, reg *operation.Registry) {
 	operation.Register(reg, m, operation.Spec{Name: "task.output", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "get_task_output", Description: "Read bounded pages of retained task output as Base64; offsets refer to bytes of retained text."}, func(_ context.Context, _ *mcp.CallToolRequest, args taskOutputArgs) (*mcp.CallToolResult, any, error) {
@@ -246,11 +288,12 @@ func registerTaskTools(m *mcp.Server, h *hub, s *task.Store, reg *operation.Regi
 		}
 		return result(r, false), nil, nil
 	})
-	operation.Register(reg, m, operation.Spec{Name: "task.get", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "get_task", Description: "Get task status and bounded stdout/stderr snapshots by task ID, including live output."}, func(_ context.Context, _ *mcp.CallToolRequest, args taskIDArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "task.get", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "get_task", Description: "Get task status and bounded stdout/stderr snapshots by task ID, including live output."}, func(ctx context.Context, _ *mcp.CallToolRequest, args taskIDArgs) (*mcp.CallToolResult, any, error) {
 		r, ok := s.Get(args.TaskID)
 		if !ok {
 			return result(map[string]string{"error": "task not found"}, true), nil, nil
 		}
+		r = h.reconcile(ctx, s, r)
 		// Keep the existing response bound; clients use task.output for
 		// retained output beyond the preview.
 		r.Stdout = r.Stdout[:min(len(r.Stdout), 65536)]

@@ -19,6 +19,12 @@ func (h *hub) operationAvailability(d operation.Definition, device string) (bool
 			if a.temporaryID != "" {
 				return false, "permanent device required"
 			}
+		case "screen.capture":
+			u, _ := capability.Find(a.capabilities, capability.UI)
+			d, _ := capability.Find(a.capabilities, capability.DesktopCapture)
+			if !u.Available && !d.Available {
+				return false, "screen capture unavailable"
+			}
 		case "file-v1":
 			if !a.fileTransfer {
 				return false, "file-v1 unavailable"

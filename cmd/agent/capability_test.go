@@ -9,7 +9,7 @@ import (
 )
 
 func TestCapabilityResponse(t *testing.T) {
-	got := capabilitySnapshot("probe-1")
+	got := capabilitySnapshot("probe-1", true)
 	if got.Type != "capabilities_result" || got.TaskID != "probe-1" || got.Error != "" {
 		t.Fatalf("unexpected result: %+v", got)
 	}
@@ -17,7 +17,7 @@ func TestCapabilityResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(statuses) != 3 || statuses[0].ID != capability.DesktopCapture || statuses[1].ID != capability.FileV2 || statuses[2].ID != capability.AsyncTask || !statuses[2].Available {
+	if len(statuses) < 4 || statuses[3].ID != capability.Receipt || statuses[0].ID != capability.DesktopCapture || statuses[1].ID != capability.FileV2 || statuses[2].ID != capability.AsyncTask || !statuses[2].Available {
 		t.Fatalf("missing desktop capability %+v", statuses)
 	}
 	if statuses[0] != desktop.Capability() {

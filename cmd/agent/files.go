@@ -219,9 +219,9 @@ func (s *fileTransfers) finish(f, reply wire.Envelope) (wire.Envelope, error) {
 		s.discard(f.TransferID)
 		return reply, err
 	}
-	// Create the final name only after full verification. Hard-link creation is
+	// Create the final name only after full verification. Publication is
 	// atomic and rejects an existing target, including in a concurrent race.
-	if err := os.Link(u.temp, u.path); err != nil {
+	if err := publishNoReplace(u.temp, u.path); err != nil {
 		s.discard(f.TransferID)
 		return reply, fmt.Errorf("atomic no-overwrite commit failed: %w", err)
 	}

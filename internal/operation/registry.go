@@ -126,9 +126,10 @@ func success(value any) *mcp.CallToolResult {
 }
 
 type DiscoverArgs struct {
-	Namespace string `json:"namespace,omitempty"`
-	Operation string `json:"operation,omitempty"`
-	DeviceID  string `json:"device_id,omitempty"`
+	IfRevision string `json:"if_revision,omitempty"`
+	Namespace  string `json:"namespace,omitempty"`
+	Operation  string `json:"operation,omitempty"`
+	DeviceID   string `json:"device_id,omitempty"`
 }
 
 func (r *Registry) Discover(args DiscoverArgs) []Definition {

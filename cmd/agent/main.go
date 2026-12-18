@@ -20,6 +20,7 @@ import (
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/desktop"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
+	"github.com/RinoPaw/Reinor/internal/ui"
 	"github.com/RinoPaw/Reinor/internal/wire"
 	"github.com/coder/websocket"
 )
@@ -91,7 +92,11 @@ func agentShellCommand(ctx context.Context, command string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		return exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-Command", command)
 	}
-	return exec.CommandContext(ctx, shell, "-c", command)
+	cmd := exec.CommandContext(ctx, shell, "-c", command)
+	if runtime.GOOS == "android" {
+		cmd.Env = append(os.Environ(), "PATH="+os.Getenv("PATH")+":/system/bin:/system/xbin")
+	}
+	return cmd
 }
 
 func execute(f wire.Envelope) wire.Envelope { return executeWithContext(context.Background(), f) }
@@ -181,9 +186,23 @@ func executeWithProgress(parent context.Context, f wire.Envelope, progress func(
 	}
 	return reply
 }
-func capabilitySnapshot(taskID string) wire.Envelope {
+func agentFeatures(permanent bool) ([]byte, error) {
+	statuses := []capability.Status{desktop.Capability(), {ID: capability.FileV2, Supported: true, Available: true}, {ID: capability.AsyncTask, Supported: true, Available: true}}
+	if permanent {
+		statuses = append(statuses, capability.Status{ID: capability.Receipt, Supported: true, Available: true})
+		if runtime.GOOS == "android" {
+			status := capability.Status{ID: capability.UI, Supported: true, Available: ui.Enabled()}
+			if !status.Available {
+				status.Reason = "LOCAL_UI_DISABLED"
+			}
+			statuses = append(statuses, status)
+		}
+	}
+	return capability.Encode(statuses)
+}
+func capabilitySnapshot(taskID string, permanent bool) wire.Envelope {
 	reply := wire.Envelope{Type: "capabilities_result", TaskID: taskID}
-	payload, err := capability.Encode([]capability.Status{desktop.Capability(), {ID: capability.FileV2, Supported: true, Available: true}, {ID: capability.AsyncTask, Supported: true, Available: true}})
+	payload, err := agentFeatures(permanent)
 	if err != nil {
 		reply.Error = err.Error()
 		return reply
@@ -228,6 +247,10 @@ func session(parent context.Context, url, id, token string) error {
 	if err != nil {
 		return err
 	}
+	permanent := !strings.HasPrefix(id, "temp-")
+	scope := receiptScope(url, id, token)
+	var bridge ui.Bridge
+	defer bridge.Close()
 	pool := dispatch.New(slots)
 	header := http.Header{"Authorization": []string{"Bearer " + token}}
 	ctx, stop := context.WithTimeout(parent, 15*time.Second)
@@ -238,7 +261,7 @@ func session(parent context.Context, url, id, token string) error {
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(wire.MaxFrame)
-	capabilities, err := capability.Encode([]capability.Status{desktop.Capability(), {ID: capability.FileV2, Supported: true, Available: true}, {ID: capability.AsyncTask, Supported: true, Available: true}})
+	capabilities, err := agentFeatures(permanent)
 	if err != nil {
 		return fmt.Errorf("collect device capabilities: %w", err)
 	}
@@ -360,7 +383,7 @@ func session(parent context.Context, url, id, token string) error {
 			}
 			continue
 		}
-		if f.Type != "execute" && f.Type != "execute_task" && f.Type != "capture_screen" && f.Type != "get_capabilities" && !strings.HasPrefix(f.Type, "file_") {
+		if f.Type != "ui_request" && f.Type != "task_lookup" && f.Type != "execute" && f.Type != "execute_task" && f.Type != "capture_screen" && f.Type != "get_capabilities" && !strings.HasPrefix(f.Type, "file_") {
 			continue
 		}
 		release, err := pool.Try(f.Type)
@@ -381,7 +404,7 @@ func session(parent context.Context, url, id, token string) error {
 		}
 		execCtx := connection
 		var finish func()
-		if f.Type == "execute" || f.Type == "execute_task" {
+		if f.Type == "execute" || f.Type == "execute_task" || f.Type == "ui_request" {
 			var ok bool
 			execCtx, finish, ok = running.start(connection, f.TaskID)
 			if !ok {
@@ -396,9 +419,23 @@ func session(parent context.Context, url, id, token string) error {
 			case "capture_screen":
 				reply = captureScreen(f)
 			case "get_capabilities":
-				reply = capabilitySnapshot(f.TaskID)
+				reply = capabilitySnapshot(f.TaskID, permanent)
+			case "ui_request", "task_lookup":
+				if !permanent {
+					reply = wire.Envelope{Type: "result", TaskID: f.TaskID, Error: "permanent device required"}
+				} else if f.Type == "ui_request" {
+					reply = bridge.Handle(execCtx, f, id)
+				} else {
+					reply = receipts.get(scope, f)
+				}
+				if finish != nil {
+					finish()
+				}
 			case "execute", "execute_task":
 				reply = executeWithProgress(execCtx, f, send)
+				if permanent && f.Type == "execute_task" && f.Feature == "receipt-v1" {
+					receipts.save(scope, f.TransferID, reply)
+				}
 				finish()
 			default:
 				reply = files.handle(f)
@@ -413,6 +450,18 @@ func session(parent context.Context, url, id, token string) error {
 	}
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "ui-doctor" {
+		var b ui.Bridge
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		meta, _, err := b.Call(ctx, []byte("{\"op\":\"probe\"}"))
+		b.Close()
+		cancel()
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(string(meta))
+		return
+	}
 	if len(os.Args) == 1 || os.Args[1] == "run" || os.Args[1] == "status" || os.Args[1] == "doctor" {
 		mode, args := "run", os.Args[1:]
 		if len(args) > 0 {

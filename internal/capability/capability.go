@@ -10,6 +10,8 @@ import (
 
 const (
 	DesktopCapture = "desktop.capture"
+	UI             = "ui.v1"
+	Receipt        = "task.receipt.v1"
 	FileV2         = "file.stream.v2"
 	AsyncTask      = "task.async.v1"
 

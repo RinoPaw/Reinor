@@ -49,3 +49,8 @@ the file subsystem migration is completed.
 Registration is performed before serving requests; the catalog changes on
 Gateway upgrades, not by hot-registering arbitrary remote code. No Agent
 protocol or credentials are changed by this migration.
+
+Discovery also returns catalog_revision. Pass it as if_revision with the same
+filters to receive unchanged=true when the filtered response is unchanged.
+A stale operation revision returns STALE_REVISION and the current definition
+without dispatch. Review the new schema and effect before calling again.

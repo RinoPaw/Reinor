@@ -158,3 +158,33 @@ func TestParallelTasksCancelIndependently(t *testing.T) {
 	default:
 	}
 }
+
+func TestReconcileOnce(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Repeat("d", 32)
+	if err = s.Begin(Record{ID: id, DeviceID: "phone", TimeoutSeconds: 10}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Update(id, Dispatched, nil, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.UpdateProgress(id, "hea", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Update(id, Unknown, nil, "", "", "lost"); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := s.Get(id)
+	if s.Reconcile(r, Succeeded, 0, "wrong", "", "") == nil {
+		t.Fatal("conflicting receipt")
+	}
+	if err = s.Reconcile(r, Succeeded, 0, "head", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if s.Reconcile(r, Failed, 1, "head", "", "") == nil {
+		t.Fatal("terminal outcome changed")
+	}
+}

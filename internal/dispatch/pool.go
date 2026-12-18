@@ -25,8 +25,8 @@ var (
 type gate chan struct{}
 
 type Pool struct {
-	commands, tasks, files, probes, captures gate
-	waiters                                  gate
+	commands, tasks, files, probes, captures, ui gate
+	waiters                                      gate
 }
 
 func New(slots int) *Pool {
@@ -39,6 +39,7 @@ func New(slots int) *Pool {
 		files:    make(gate, 1),
 		probes:   make(gate, 1),
 		captures: make(gate, 1),
+		ui:       make(gate, 1),
 		waiters:  make(gate, MaxWaiting),
 	}
 }
@@ -127,8 +128,10 @@ func (p *Pool) acquire(kind string, take func(gate) error) (func(), error) {
 		return func() { <-p.commands; <-p.tasks }, nil
 	case "execute":
 		g = p.commands
-	case "get_capabilities":
+	case "get_capabilities", "task_lookup":
 		g = p.probes
+	case "ui_request":
+		g = p.ui
 	case "capture_screen":
 		g = p.captures
 	default:

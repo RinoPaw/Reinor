@@ -46,10 +46,11 @@ jobs:
           go-version-file: go.mod
       - uses: android-actions/setup-android@v3
         with:
-          packages: ndk;28.2.13676358
+          packages: 'ndk;28.2.13676358 platforms;android-36 build-tools;36.0.0'
           accept-android-sdk-licenses: true
       - name: Build Android ARM64
         run: |
+          python3 android/build.py
           CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" go build -trimpath -ldflags='-s -w' -o /tmp/reinor-android-arm64 ./cmd/agent
 
       - name: Check Android boot supervisor syntax

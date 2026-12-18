@@ -61,9 +61,10 @@ type agent struct {
 	revoked            bool // protected by hub.mu
 
 	// Guarded by hub.mu; snapshot availability is from last observation.
-	capabilities []capability.Status
-	capObserved  time.Time
-	fileTransfer bool
+	capabilities    []capability.Status
+	capObserved     time.Time
+	fileTransfer    bool
+	heartbeatFailed bool
 }
 
 func (a *agent) send(ctx context.Context, frame wire.Envelope) error {
@@ -91,14 +92,31 @@ type hub struct {
 	agents  map[string]*agent
 	pending map[string]pending
 	known   map[string]string
+	stats   map[string]*connectionStats
 }
 
 func newHub() *hub {
-	return &hub{agents: make(map[string]*agent), pending: make(map[string]pending), known: make(map[string]string)}
+	return &hub{stats: make(map[string]*connectionStats), agents: make(map[string]*agent), pending: make(map[string]pending), known: make(map[string]string)}
 }
 func (h *hub) register(a *agent) {
 	h.mu.Lock()
 	old := h.agents[a.id]
+	if h.stats == nil {
+		h.stats = make(map[string]*connectionStats)
+	}
+	s := h.stats[a.id]
+	if s == nil {
+		s = &connectionStats{}
+		h.stats[a.id] = s
+	} else {
+		s.reconnects++
+	}
+	if old != nil {
+		s.disconnected = time.Now().UTC()
+		s.cause = "session_replaced"
+	}
+	s.rtt = 0
+	s.seen = time.Now().UTC()
 	h.agents[a.id] = a
 	h.known[a.id] = a.os
 	h.mu.Unlock()
@@ -112,6 +130,13 @@ func (h *hub) remove(a *agent) {
 	h.mu.Lock()
 	if h.agents[a.id] == a {
 		delete(h.agents, a.id)
+		if s := h.stats[a.id]; s != nil {
+			s.disconnected = time.Now().UTC()
+			s.cause = "transport_closed"
+			if a.heartbeatFailed {
+				s.cause = "heartbeat_failed"
+			}
+		}
 	}
 	for id, p := range h.pending {
 		if p.agent == a {
@@ -166,6 +191,9 @@ func (h *hub) list() []map[string]any {
 }
 func (h *hub) completed(a *agent, v wire.Envelope) {
 	h.mu.Lock()
+	if s := h.stats[a.id]; s != nil && h.agents[a.id] == a {
+		s.seen = time.Now().UTC()
+	}
 	p, ok := h.pending[v.TaskID]
 	h.mu.Unlock()
 	if ok && p.agent == a {
@@ -369,7 +397,7 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 		detached = true
 		go func() {
 			defer cleanup()
-			if !cancelSent && (request.Type == "execute" || request.Type == "execute_task") {
+			if !cancelSent && (request.Type == "execute" || request.Type == "execute_task" || request.Type == "ui_request") {
 				if err := a.cancelCommand(id); err != nil {
 					log.Printf("cancel delivery failed device=%s task=%s: %v", deviceID, id, err)
 				}
@@ -487,7 +515,9 @@ func (h *hub) serveAgent(w http.ResponseWriter, r *http.Request, token string, j
 				return
 			case <-tick.C:
 				pctx, stop := context.WithTimeout(ctx, 10*time.Second)
+				start := time.Now()
 				err := c.Ping(pctx)
+				h.heartbeat(a, time.Since(start), err)
 				stop()
 				if err != nil {
 					_ = c.CloseNow()
@@ -631,6 +661,8 @@ func main() {
 			&mcp.ImageContent{MIMEType: r.MIMEType, Data: r.Data},
 		}}, nil, nil
 	})
+	registerUI(m, h, reg)
+	registerHealth(m, h, reg)
 	handler := newMCPHandler(m)
 	joinDB := gatewayEnv("REINOR_JOIN_DB")
 	if joinDB == "" {

@@ -44,3 +44,14 @@ and revisions. Native equivalents remain in dual mode.
 
 Deploy an updated Gateway and modern Agents before using async tasks.
 Dynamic clients do not need a tool-list refresh.
+
+## Lost final responses
+
+For permanent Agents advertising task.receipt.v1, task.get checks unresolved
+tasks against the original Agent after reconnection. The Agent caches the last
+eight terminal receipts in RAM for up to fifteen minutes, scoped to the
+gateway, device and credential. A restart, eviction or mismatch can leave a
+task unknown. Running commands still receive cancellation on disconnect.
+No command is replayed. The device.health operation reports last contact,
+heartbeat RTT, reconnects since Gateway start and the observed disconnect
+category. These signals cannot establish the root cause of a transport loss.

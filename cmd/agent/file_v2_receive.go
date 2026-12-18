@@ -79,7 +79,7 @@ func receiveFileV2WithClient(ctx context.Context, gateway string, f wire.Envelop
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if err = os.Link(temp.Name(), path); err != nil {
+	if err = publishNoReplace(temp.Name(), path); err != nil {
 		return errors.New("atomic no-overwrite publication failed")
 	}
 	return nil

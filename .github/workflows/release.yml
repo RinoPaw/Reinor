@@ -27,7 +27,7 @@ jobs:
       - name: Set up Android SDK and NDK
         uses: android-actions/setup-android@v3
         with:
-          packages: ndk;28.2.13676358
+          packages: 'ndk;28.2.13676358 platforms;android-36 build-tools;36.0.0'
           accept-android-sdk-licenses: true
       - name: Build current platforms
         run: |
@@ -41,6 +41,7 @@ jobs:
           GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o dist/reinor-linux-arm64 ./cmd/agent
           GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o dist/reinor-darwin-amd64 ./cmd/agent
           GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o dist/reinor-darwin-arm64 ./cmd/agent
+          python3 android/build.py
           CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" go build -trimpath -ldflags='-s -w' -o dist/reinor-android-arm64 ./cmd/agent
       - name: Publish GitHub Release
         env:
@@ -53,7 +54,7 @@ jobs:
           sha256sum "${files[@]}" > SHA256SUMS
           cat > release-notes.md <<'NOTES'
           ## Upgrade order
-          Update Agents before switching the Gateway. This release requires the command slot field in the Agent handshake. Previous Agents must be upgraded to reconnect.
+          Agents with the command slot handshake remain compatible. Update the Android Agent and Gateway to enable optional [Android UI](https://github.com/RinoPaw/Reinor/blob/main/docs/android-agent.md), device health and task receipt reconciliation.
 
           Each device runs up to four commands by default. Async tasks leave one slot available for synchronous commands. File operations, screen capture and capability checks have independent limits. See [task execution](https://github.com/RinoPaw/Reinor/blob/main/docs/tasks.md).
 

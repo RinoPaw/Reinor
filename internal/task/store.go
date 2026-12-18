@@ -30,18 +30,18 @@ const (
 func (s Status) Active() bool { return s == Pending || s == Dispatched || s == Running }
 
 type Record struct {
-	ID              string    `json:"task_id"`
-	RequestFingerprint string `json:"request_fingerprint,omitempty"`
-	DeviceID        string    `json:"device_id"`
-	Status          Status    `json:"status"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
-	CancelRequested bool      `json:"cancel_requested,omitempty"`
-	TimeoutSeconds  int       `json:"timeout_seconds"`
-	ExitCode        *int32    `json:"exit_code,omitempty"`
-	Stdout          string    `json:"stdout,omitempty"`
-	Stderr          string    `json:"stderr,omitempty"`
-	Error           string    `json:"error,omitempty"`
+	ID                 string    `json:"task_id"`
+	RequestFingerprint string    `json:"request_fingerprint,omitempty"`
+	DeviceID           string    `json:"device_id"`
+	Status             Status    `json:"status"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+	CancelRequested    bool      `json:"cancel_requested,omitempty"`
+	TimeoutSeconds     int       `json:"timeout_seconds"`
+	ExitCode           *int32    `json:"exit_code,omitempty"`
+	Stdout             string    `json:"stdout,omitempty"`
+	Stderr             string    `json:"stderr,omitempty"`
+	Error              string    `json:"error,omitempty"`
 }
 
 // On disk, bytes are encoded as Base64 by encoding/json. Keep the public
@@ -173,6 +173,22 @@ func (s *Store) Update(id string, status Status, exit *int32, out, stderr, messa
 	if !(r.Status == Pending && (status == Dispatched || status == Failed || status == Unknown || status == Cancelled) || (r.Status == Dispatched || r.Status == Running) && (status == Succeeded || status == Failed || status == TimedOut || status == Unknown || status == Cancelled)) {
 		return errors.New("invalid task transition")
 	}
+	return s.commit(r, status, exit, out, stderr, message)
+}
+
+// Reconcile accepts only a final receipt for the same unresolved dispatch.
+func (s *Store) Reconcile(original Record, status Status, exit int32, out, stderr, message string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.records[original.ID]
+	if !ok || r.DeviceID != original.DeviceID || !r.CreatedAt.Equal(original.CreatedAt) || r.Status != Unknown || (status != Succeeded && status != Failed && status != TimedOut && status != Cancelled) || !strings.HasPrefix(out, r.Stdout) || !strings.HasPrefix(stderr, r.Stderr) {
+		return errors.New("receipt does not match unresolved task")
+	}
+	return s.commit(r, status, &exit, out, stderr, message)
+}
+
+func (s *Store) commit(r Record, status Status, exit *int32, out, stderr, message string) error {
+	id := r.ID
 	r.Status = status
 	r.UpdatedAt = time.Now().UTC()
 	r.ExitCode = exit

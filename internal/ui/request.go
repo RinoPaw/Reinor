@@ -1,0 +1,120 @@
+// Package ui defines the platform-independent foreground interaction contract.
+package ui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/RinoPaw/Reinor/internal/wire"
+	"time"
+)
+
+type Request struct {
+	Device     string  `json:"device_id"`
+	Package    string  `json:"package,omitempty" jsonschema:"Expected foreground package from ui.observe"`
+	Window     *int    `json:"window_id,omitempty" jsonschema:"Required for changes. Window ID from ui.observe"`
+	Text       string  `json:"text,omitempty" jsonschema:"Exact visible label or description"`
+	Resource   string  `json:"resource_id,omitempty"`
+	X          *int    `json:"x,omitempty"`
+	Y          *int    `json:"y,omitempty"`
+	ToX        *int    `json:"to_x,omitempty"`
+	ToY        *int    `json:"to_y,omitempty"`
+	Duration   int     `json:"duration_ms,omitempty"`
+	Key        string  `json:"key,omitempty"`
+	Value      *string `json:"value,omitempty"`
+	Screenshot bool    `json:"screenshot,omitempty"`
+	MaxWidth   int     `json:"max_width,omitempty"`
+	Quality    int     `json:"quality,omitempty"`
+	WaitText   string  `json:"wait_text,omitempty" jsonschema:"Optional exact label to wait for after action"`
+	WaitID     string  `json:"wait_id,omitempty"`
+	WaitMS     int     `json:"wait_ms,omitempty"`
+}
+type Command struct {
+	Request
+	Op string `json:"op"`
+}
+
+func (c Command) Validate() error {
+	if c.Device == "" || len(c.Package) > 255 || len(c.Text) > 1024 || len(c.Resource) > 1024 || len(c.WaitText) > 1024 || len(c.WaitID) > 1024 || (c.Value != nil && len(*c.Value) > 8192) {
+		return errors.New("invalid device or oversized UI argument")
+	}
+	if c.MaxWidth != 0 && (c.MaxWidth < 320 || c.MaxWidth > 3840) || c.Quality != 0 && (c.Quality < 35 || c.Quality > 90) {
+		return errors.New("width must be 320..3840 and quality 35..90")
+	}
+	wait := c.WaitText != "" || c.WaitID != ""
+	if c.WaitMS < 0 || c.WaitMS > 10000 || !wait && c.WaitMS != 0 {
+		return errors.New("wait_ms requires a condition and must be 0..10000")
+	}
+	selector := c.Text != "" || c.Resource != ""
+	point := c.X != nil || c.Y != nil
+	for _, n := range []*int{c.X, c.Y, c.ToX, c.ToY} {
+		if n != nil && (*n < 0 || *n > 32767) {
+			return errors.New("invalid physical coordinates")
+		}
+	}
+	if point && (c.X == nil || c.Y == nil) {
+		return errors.New("both x and y required")
+	}
+	if c.Op != "swipe" && (c.ToX != nil || c.ToY != nil || c.Duration != 0) || c.Op != "key" && c.Key != "" || c.Op != "input" && c.Value != nil || c.Op != "tap" && point && c.Op != "swipe" || selector && c.Op != "input" && c.Op != "tap" {
+		return errors.New("unexpected arguments for UI operation")
+	}
+	if c.Op == "observe" || c.Op == "capture" {
+		if wait || c.Window != nil {
+			return errors.New("unexpected condition on observation")
+		}
+		return nil
+	}
+	if c.Screenshot || c.MaxWidth != 0 || c.Quality != 0 || c.Package == "" {
+		return errors.New("expected foreground package required and capture options disallowed")
+	}
+	if c.Op != "wait" && (c.Window == nil || *c.Window < 0) {
+		return errors.New("window_id from ui.observe required")
+	}
+	switch c.Op {
+	case "wait":
+		if !wait || c.Window != nil {
+			return errors.New("specify wait_text or wait_id and package")
+		}
+	case "tap":
+		if point == selector {
+			return errors.New("specify one selector or one point")
+		}
+	case "swipe":
+		if !point || c.ToX == nil || c.ToY == nil || c.Duration != 0 && (c.Duration < 50 || c.Duration > 2000) {
+			return errors.New("swipe requires both points and duration 50..2000")
+		}
+	case "key":
+		if c.Key != "HOME" && c.Key != "BACK" && c.Key != "ENTER" {
+			return errors.New("unsupported key")
+		}
+	case "input":
+		if !selector || c.Value == nil {
+			return errors.New("selector and value required")
+		}
+	default:
+		return errors.New("unsupported UI operation")
+	}
+	return nil
+}
+
+func (b *Bridge) Handle(ctx context.Context, f wire.Envelope, device string) wire.Envelope {
+	r := wire.Envelope{Type: "result", TaskID: f.TaskID}
+	var c Command
+	if len(f.Data) > 32768 || json.Unmarshal(f.Data, &c) != nil || c.Device != device || c.Validate() != nil {
+		r.Error = "invalid UI request"
+		return r
+	}
+	data, _ := json.Marshal(c)
+	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	defer cancel()
+	var err error
+	r.Stdout, r.Data, err = b.Call(ctx, data)
+	if err != nil {
+		r.Error = err.Error()
+		r.Data = nil
+		r.Stdout = nil
+	} else if len(r.Data) > 0 {
+		r.MIMEType = "image/jpeg"
+	}
+	return r
+}
