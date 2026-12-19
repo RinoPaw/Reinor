@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
 # Only for disposable CI runners. Use a new AVD and explicitly target its serial.
 set -euo pipefail
-export ANDROID_SERIAL=emulator-5586
+export ANDROID_SERIAL=emulator-5554
 sdk="$ANDROID_HOME"
 platform="$sdk/platforms/android-36/android.jar"
 export PATH="$sdk/build-tools/36.0.0:$sdk/platform-tools:$sdk/emulator:$PATH"
 out=$(mktemp -d)
+export ANDROID_AVD_HOME="$out/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 image='system-images;android-35;google_apis;x86_64'
 sdkmanager 'emulator' 'platform-tools' "$image" >/dev/null
-echo no | avdmanager create avd -n reinor-ci -k "$image" --force
+echo no | avdmanager create avd -n reinor-ci -k "$image" -p "$ANDROID_AVD_HOME/reinor-ci.avd" --device pixel_6 --force
+if [[ ! -e "$ANDROID_AVD_HOME/reinor-ci.ini" ]]; then
+  test -f "$ANDROID_AVD_HOME/reinor-ci.avd/config.ini"
+  printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/reinor-ci.avd" > "$ANDROID_AVD_HOME/reinor-ci.ini"
+fi
+emulator -list-avds | grep -Fx reinor-ci
+adb start-server
 sudo setfacl -m "u:$USER:rw" /dev/kvm
-emulator -avd reinor-ci -port 5586 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect >"$out/emulator.log" 2>&1 &
+emulator -avd reinor-ci -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader >"$out/emulator.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; tail -12 "$out/emulator.log"' EXIT
 mkdir "$out/classes"
@@ -21,7 +29,8 @@ aapt2 link -I "$platform" --manifest tests/android/AndroidManifest.xml -o "$out/
 keytool -genkeypair -keystore "$out/test.jks" -storepass android -keypass android -alias test -keyalg RSA -dname CN=Test -validity 1
 apksigner sign --ks "$out/test.jks" --ks-pass pass:android "$out/test.apk"
 CGO_ENABLED=1 GOOS=android GOARCH=amd64 CC="$sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang" go test -c -o "$out/ui-test" ./internal/ui
-timeout 180 adb wait-for-device
+kill -0 "$pid"
+timeout 90 adb wait-for-device
 timeout 180 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
