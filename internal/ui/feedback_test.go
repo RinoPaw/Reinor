@@ -41,7 +41,7 @@ func TestPreflightAllSteps(t *testing.T) {
 
 func TestGuardedUIFeedback(t *testing.T) {
 	for _, tc := range []struct {
-		name, status string
+		name, status        string
 		attempts, completed int
 	}{
 		{"ok", "completed", 2, 2},
@@ -88,7 +88,7 @@ func TestGuardedUIFeedback(t *testing.T) {
 				return res, nil, err
 			})
 			var got struct {
-				Status string
+				Status    string
 				Completed int
 			}
 			if err != nil || json.Unmarshal(data, &got) != nil || attempts != tc.attempts || got.Status != tc.status || got.Completed != tc.completed {

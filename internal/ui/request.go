@@ -32,8 +32,8 @@ type Request struct {
 }
 type Command struct {
 	Request
-	Op string `json:"op"`
-	Plan *Flow `json:"plan,omitempty"`
+	Op   string `json:"op"`
+	Plan *Flow  `json:"plan,omitempty"`
 }
 
 func (c Command) Validate() error {

@@ -56,8 +56,11 @@ type Flow struct {
 }
 
 func validState(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
 	_, err := hex.DecodeString(s)
-	return len(s) == 64 && err == nil
+	return err == nil
 }
 
 func (s Step) command(f Flow) Command {

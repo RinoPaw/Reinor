@@ -24,6 +24,12 @@ func TestUIRegistrationAndSession(t *testing.T) {
 		t.Fatal(len(defs))
 	}
 	for _, d := range defs {
+		if d.Name != "ui.observe" && d.Name != "ui.act" {
+			t.Fatalf("unexpected UI entrypoint %s", d.Name)
+		}
+		if d.InputSchema.Properties["device_id"] == nil {
+			t.Fatalf("missing device_id for %s", d.Name)
+		}
 		if *d.Available || d.Effect != operation.Action {
 			t.Fatal(d)
 		}
