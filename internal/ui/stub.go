@@ -5,12 +5,13 @@ package ui
 import (
 	"context"
 	"errors"
+	"github.com/RinoPaw/Reinor/internal/capability"
 )
 
-type Bridge struct{}
+type Bridge struct{ observations }
 
-func Enabled() bool    { return false }
-func (*Bridge) Close() {}
+func (*Bridge) Features(context.Context) []capability.Status { return nil }
+func (*Bridge) Close()                                       {}
 func (*Bridge) Call(context.Context, []byte) ([]byte, []byte, error) {
 	return nil, nil, errors.New("UI unavailable on this platform")
 }

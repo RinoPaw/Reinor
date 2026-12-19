@@ -20,7 +20,7 @@ func TestUIRegistrationAndSession(t *testing.T) {
 	a := &agent{id: "phone", temporaryID: "guest", done: make(chan struct{}), pool: dispatch.New(2), capabilities: []capability.Status{{ID: capability.UI, Supported: true, Available: true}}}
 	h.register(a)
 	defs := reg.Discover(operation.DiscoverArgs{Namespace: "ui", DeviceID: "phone"})
-	if len(defs) != 6 {
+	if len(defs) != 2 {
 		t.Fatal(len(defs))
 	}
 	for _, d := range defs {

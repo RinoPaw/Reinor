@@ -10,6 +10,7 @@ import (
 )
 
 type Request struct {
+	Since      string  `json:"since,omitempty"`
 	Device     string  `json:"device_id"`
 	Package    string  `json:"package,omitempty" jsonschema:"Expected foreground package from ui.observe"`
 	Window     *int    `json:"window_id,omitempty" jsonschema:"Required for changes. Window ID from ui.observe"`
@@ -32,9 +33,19 @@ type Request struct {
 type Command struct {
 	Request
 	Op string `json:"op"`
+	Plan *Flow `json:"plan,omitempty"`
 }
 
 func (c Command) Validate() error {
+	if c.Op == "act" {
+		if c.Plan == nil || c.Device != c.Plan.Device {
+			return errors.New("invalid action plan")
+		}
+		return c.Plan.Validate()
+	}
+	if c.Plan != nil || c.Since != "" && (c.Op != "observe" || !validState(c.Since)) {
+		return errors.New("unexpected plan or invalid state")
+	}
 	if c.Device == "" || len(c.Package) > 255 || len(c.Text) > 1024 || len(c.Resource) > 1024 || len(c.WaitText) > 1024 || len(c.WaitID) > 1024 || (c.Value != nil && len(*c.Value) > 8192) {
 		return errors.New("invalid device or oversized UI argument")
 	}
@@ -42,7 +53,7 @@ func (c Command) Validate() error {
 		return errors.New("width must be 320..3840 and quality 35..90")
 	}
 	wait := c.WaitText != "" || c.WaitID != ""
-	if c.WaitMS < 0 || c.WaitMS > 10000 || !wait && c.WaitMS != 0 {
+	if c.WaitMS < 0 || c.WaitMS > 10000 || c.Op == "observe" && !wait && c.Since == "" && c.WaitMS != 0 {
 		return errors.New("wait_ms requires a condition and must be 0..10000")
 	}
 	selector := c.Text != "" || c.Resource != ""
@@ -59,7 +70,7 @@ func (c Command) Validate() error {
 		return errors.New("unexpected arguments for UI operation")
 	}
 	if c.Op == "observe" || c.Op == "capture" {
-		if wait || c.Window != nil {
+		if c.Window != nil || c.Op == "capture" && (wait || c.WaitMS != 0) {
 			return errors.New("unexpected condition on observation")
 		}
 		return nil
@@ -67,14 +78,10 @@ func (c Command) Validate() error {
 	if c.Screenshot || c.MaxWidth != 0 || c.Quality != 0 || c.Package == "" {
 		return errors.New("expected foreground package required and capture options disallowed")
 	}
-	if c.Op != "wait" && (c.Window == nil || *c.Window < 0) {
+	if c.Window == nil || *c.Window < 0 {
 		return errors.New("window_id from ui.observe required")
 	}
 	switch c.Op {
-	case "wait":
-		if !wait || c.Window != nil {
-			return errors.New("specify wait_text or wait_id and package")
-		}
 	case "tap":
 		if point == selector {
 			return errors.New("specify one selector or one point")
@@ -104,16 +111,22 @@ func (b *Bridge) Handle(ctx context.Context, f wire.Envelope, device string) wir
 		r.Error = "invalid UI request"
 		return r
 	}
-	if c.Op == "watch" || c.Op == "flow" {
+	if (c.Op != "observe" && c.Op != "capture" && c.Op != "act") || c.Validate() != nil {
+		r.Error = "invalid UI request"
+		return r
+	}
+	if c.Op == "act" {
+		ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+		defer cancel()
 		var err error
-		r.Stdout, err = b.feedback(ctx, f.Data, device, c.Op)
+		r.Stdout, err = runFlow(ctx, *c.Plan, func(ctx context.Context, step Command, data []byte) ([]byte, []byte, error) {
+			meta, img, err := b.Call(ctx, data)
+			b.record(step, meta)
+			return meta, img, err
+		})
 		if err != nil {
 			r.Error = err.Error()
 		}
-		return r
-	}
-	if c.Validate() != nil {
-		r.Error = "invalid UI request"
 		return r
 	}
 	data, _ := json.Marshal(c)
@@ -125,7 +138,10 @@ func (b *Bridge) Handle(ctx context.Context, f wire.Envelope, device string) wir
 		r.Error = err.Error()
 		r.Data = nil
 		r.Stdout = nil
-	} else if len(r.Data) > 0 {
+	} else {
+		b.record(c, r.Stdout)
+	}
+	if len(r.Data) > 0 {
 		r.MIMEType = "image/jpeg"
 	}
 	return r

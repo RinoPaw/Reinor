@@ -2,6 +2,14 @@
 
 Reinor uses **main** as the only long-lived development branch. The Windows 7 x86 package builds from the same tag with Go 1.20.14 and `-modfile=go.win7.mod`. Keep the protocol and scheduler shared. CI runs the 32-bit executable against the Gateway on a current Windows runner. Native Windows 7 remains a separate manual test. The legacy toolchain no longer receives security fixes.
 
+## Single-owner upgrade policy
+
+Reinor is a personal tool with no backward compatibility commitment. Follow the
+[development rules](../AGENTS.md). Replace superseded protocols, configuration keys
+and tool names in the same change. Ship affected components together. Document
+the required upgrade, one-time data migration if needed, and verification steps.
+Keep current platform targets, including Windows 7 x86, on the same protocol.
+
 ## Release contract
 
 - Source of truth: GitHub repository `RinoPaw/Reinor`, branch `main`.

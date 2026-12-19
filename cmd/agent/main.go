@@ -186,27 +186,17 @@ func executeWithProgress(parent context.Context, f wire.Envelope, progress func(
 	}
 	return reply
 }
-func agentFeatures(permanent bool) ([]byte, error) {
+func agentFeatures(ctx context.Context, bridge *ui.Bridge, permanent bool) ([]byte, error) {
 	statuses := []capability.Status{desktop.Capability(), {ID: capability.FileV2, Supported: true, Available: true}, {ID: capability.AsyncTask, Supported: true, Available: true}}
 	if permanent {
 		statuses = append(statuses, capability.Status{ID: capability.Receipt, Supported: true, Available: true})
-		if runtime.GOOS == "android" {
-			status := capability.Status{ID: capability.UI, Supported: true, Available: ui.Enabled()}
-			if !status.Available {
-				status.Reason = "LOCAL_UI_DISABLED"
-			}
-			statuses = append(statuses, status)
-		}
-	}
-	if status, ok := capability.Find(statuses, capability.UI); ok && permanent {
-		status.ID = ui.Feedback
-		statuses = append(statuses, status)
+		statuses = append(statuses, bridge.Features(ctx)...)
 	}
 	return capability.Encode(statuses)
 }
-func capabilitySnapshot(taskID string, permanent bool) wire.Envelope {
+func capabilitySnapshot(ctx context.Context, bridge *ui.Bridge, taskID string, permanent bool) wire.Envelope {
 	reply := wire.Envelope{Type: "capabilities_result", TaskID: taskID}
-	payload, err := agentFeatures(permanent)
+	payload, err := agentFeatures(ctx, bridge, permanent)
 	if err != nil {
 		reply.Error = err.Error()
 		return reply
@@ -265,7 +255,7 @@ func session(parent context.Context, url, id, token string) error {
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(wire.MaxFrame)
-	capabilities, err := agentFeatures(permanent)
+	capabilities, err := agentFeatures(parent, &bridge, permanent)
 	if err != nil {
 		return fmt.Errorf("collect device capabilities: %w", err)
 	}
@@ -423,7 +413,7 @@ func session(parent context.Context, url, id, token string) error {
 			case "capture_screen":
 				reply = captureScreen(f)
 			case "get_capabilities":
-				reply = capabilitySnapshot(f.TaskID, permanent)
+				reply = capabilitySnapshot(execCtx, &bridge, f.TaskID, permanent)
 			case "ui_request", "task_lookup":
 				if !permanent {
 					reply = wire.Envelope{Type: "result", TaskID: f.TaskID, Error: "permanent device required"}

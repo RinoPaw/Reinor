@@ -66,7 +66,7 @@ jobs:
           sha256sum "${files[@]}" > SHA256SUMS
           cat > release-notes.md <<'NOTES'
           ## Upgrade order
-          Agents with the command slot handshake remain compatible. Update the Android Agent and Gateway to enable optional [Android UI](https://github.com/RinoPaw/Reinor/blob/main/docs/android-agent.md), device health and task receipt reconciliation.
+          Breaking Android UI update. Install Gateway and the Android Agent together, then refresh MCP tools. Use ui.observe and ui.act. Old UI actions are removed. See [Android UI](https://github.com/RinoPaw/Reinor/blob/main/docs/android-agent.md).
 
           Each device runs up to four commands by default. Async tasks leave one slot available for synchronous commands. File operations, screen capture and capability checks have independent limits. See [task execution](https://github.com/RinoPaw/Reinor/blob/main/docs/tasks.md).
 

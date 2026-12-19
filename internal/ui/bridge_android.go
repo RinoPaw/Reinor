@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/RinoPaw/Reinor/internal/capability"
 	"io"
 	"os"
 	"os/exec"
@@ -19,21 +20,23 @@ var jar []byte
 const launcher = `export PATH=/system/bin:/system/xbin; umask 077; d=$(mktemp -d /data/local/tmp/reinor.XXXXXXXX) || exit 1; trap 'rm -f "$d/b.jar"; rmdir "$d"' EXIT; dd bs=1 count=%d 2>/dev/null > "$d/b.jar" || exit 1; chmod 400 "$d/b.jar" || exit 1; CLASSPATH="$d/b.jar" app_process /system/bin --nice-name=reinor-ui dev.reinor.Bridge`
 
 type Bridge struct {
+	observations
 	mu    sync.Mutex
 	in    io.WriteCloser
 	out   io.ReadCloser
 	timer *time.Timer
 }
 
-func Enabled() bool {
-	switch os.Getenv("REINOR_ANDROID_UI") {
-	case "shell":
-		return os.Getuid() == 2000
-	case "su-shell":
-		_, err := os.Stat("/system/bin/su")
-		return err == nil
+func (b *Bridge) Features(ctx context.Context) []capability.Status {
+	uid := os.Getuid()
+	_, err := os.Stat("/system/bin/app_process")
+	var dump []byte
+	if uid == 2000 && err == nil {
+		ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		defer cancel()
+		dump, _ = exec.CommandContext(ctx, "/system/bin/dumpsys", "package", "com.android.shell").Output()
 	}
-	return false
+	return b.statuses(uid, err == nil, string(dump))
 }
 func (b *Bridge) closeLocked() {
 	if b.timer != nil {
@@ -51,9 +54,6 @@ func (b *Bridge) Close() { b.mu.Lock(); defer b.mu.Unlock(); b.closeLocked() }
 func (b *Bridge) start() error {
 	script := fmt.Sprintf(launcher, len(jar))
 	cmd := exec.Command("/system/bin/sh", "-c", script)
-	if os.Getenv("REINOR_ANDROID_UI") == "su-shell" {
-		cmd = exec.Command("/system/bin/su", "2000", "-c", script)
-	}
 	// Do not pass Termux preload libraries, user secrets or client credentials to shell.
 	cmd.Env = []string{"PATH=/system/bin:/system/xbin", "ANDROID_ROOT=/system", "ANDROID_DATA=/data"}
 	for _, name := range []string{"ANDROID_ART_ROOT", "ANDROID_I18N_ROOT", "ANDROID_TZDATA_ROOT", "BOOTCLASSPATH", "DEX2OATBOOTCLASSPATH"} {
@@ -98,8 +98,8 @@ func readBlock(r io.Reader, limit uint32) ([]byte, error) {
 func (b *Bridge) Call(ctx context.Context, data []byte) ([]byte, []byte, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !Enabled() {
-		return nil, nil, errors.New("UI disabled: configure REINOR_ANDROID_UI locally")
+	if os.Getuid() != 2000 {
+		return nil, nil, errors.New("SHELL_UID_REQUIRED: run as Android shell UID 2000")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err

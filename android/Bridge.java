@@ -9,6 +9,7 @@ import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.InputDevice;
+import android.view.InputEvent;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -86,7 +87,9 @@ public final class Bridge {
                         if (secret) o.put("password",true);
                         if (n.isClickable()) o.put("clickable",true);
                         if (n.isEditable()) o.put("editable",true);
-                        if (n.isChecked() || n.isSelected()) o.put("selected",true);
+                        if (n.isChecked()) o.put("checked",true);
+                        if (n.isSelected()) o.put("selected",true);
+                        if (n.isFocused()) o.put("focused",true);
                         if (!n.isEnabled()) o.put("disabled",true);
                         nodes.put(o);
                     }
@@ -114,11 +117,19 @@ public final class Bridge {
         }
         throw new Failure("OUTSIDE_ACTIVE_WINDOW");
     }
+    private static boolean inject(InputEvent event) throws Failure {
+        try { return ui.injectInputEvent(event, true); }
+        catch (SecurityException denied) { throw new Failure("INJECTION_DENIED"); }
+    }
+    private static boolean act(AccessibilityNodeInfo node, int action, Bundle args) throws Failure {
+        try { return node.performAction(action, args); }
+        catch (SecurityException denied) { throw new Failure("NODE_ACTION_DENIED"); }
+    }
     private static void motion(long start, int action, float x, float y) throws Exception {
         MotionEvent ev = MotionEvent.obtain(start,SystemClock.uptimeMillis(),action,x,y,0);
         try {
             ev.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-            check(ui.injectInputEvent(ev, true), "INJECTION_REJECTED");
+            check(inject(ev), "INJECTION_REJECTED");
         } finally { ev.recycle(); }
     }
     private static void gesture(JSONObject a, int win, boolean swipe) throws Exception {
@@ -164,7 +175,8 @@ public final class Bridge {
     // events. No image or node cache survives a request.
     private static void feedback(JSONObject a, JSONObject out, String pkg, int window,
                                  String previous, boolean action) throws Exception {
-        long end = SystemClock.uptimeMillis() + a.optInt("wait_ms", action ? 2000 : 0);
+        boolean condition = a.has("wait_text") || a.has("wait_id");
+        long end = SystemClock.uptimeMillis() + a.optInt("wait_ms", action || condition ? 2000 : 0);
         String candidate = null;
         long first = 0;
         for (;;) {
@@ -179,11 +191,13 @@ public final class Bridge {
             long now = SystemClock.uptimeMillis();
             out.put("window_id",win).put("state",key).put("truncated",tree.truncated);
             if (!action) {
-                if (!key.equals(previous)) {
+                if (!key.equals(previous) && (!condition || !tree.matches.isEmpty())) {
+                    if (condition) out.put("matched",true);
                     describe(out,tree,key);
                     return;
                 }
                 if (now >= end) {
+                    check(!condition,"WAIT_TIMEOUT");
                     out.put("unchanged",true);
                     return;
                 }
@@ -191,7 +205,7 @@ public final class Bridge {
                 check(!tree.truncated,"INCOMPLETE_TREE");
                 // Require the same changed result twice, separated by a short
                 // settling interval, before allowing a dependent action.
-                if (!key.equals(previous) && !tree.matches.isEmpty()) {
+                if (!key.equals(previous) && (!condition || !tree.matches.isEmpty())) {
                     if (!key.equals(candidate)) { candidate = key; first = now; }
                     else if (now-first >= 80) {
                         describe(out,tree,key);
@@ -199,7 +213,11 @@ public final class Bridge {
                         return;
                     }
                 } else candidate = null;
-                check(now < end, "WAIT_TIMEOUT");
+                if (now >= end) {
+                    describe(out,tree,key);
+                    out.put("error","WAIT_TIMEOUT");
+                    return;
+                }
             }
             long delay = candidate == null ? 250 : Math.max(1,80-(now-first));
             synchronized (events) {
@@ -218,18 +236,17 @@ public final class Bridge {
         String foreground=str(r.getPackageName());
         int win=r.getWindowId();
         out.put("package",foreground).put("window_id",win);
-        if (op.equals("watch")) {
-            feedback(a,out,foreground,win,a.optString("since"),false);
-            return null;
-        }
         if (op.equals("observe") || op.equals("capture")) {
             if (op.equals("observe")) {
-                Tree t=new Tree(r,"","",true);
-                describe(out,t,state(foreground,win,t));
+                feedback(a,out,foreground,win,a.optString("since"),false);
+                r = root(foreground);
+                check(r.getWindowId()==out.getInt("window_id"),"WINDOW_CHANGED");
             }
             byte[] bytes=null;
             if (op.equals("capture") || a.optBoolean("screenshot")) {
-                Bitmap b=ui.takeScreenshot();
+                Bitmap b;
+                try { b=ui.takeScreenshot(); }
+                catch (SecurityException denied) { throw new Failure("CAPTURE_DENIED"); }
                 check(b!=null,"CAPTURE_UNAVAILABLE");
                 try {
                     int w=b.getWidth(),h=b.getHeight(), limit=a.optInt("max_width",720);
@@ -249,55 +266,37 @@ public final class Bridge {
             return bytes;
         }
         check(!pkg.isEmpty(),"PACKAGE_REQUIRED");
-        if (!op.equals("wait")) {
-            check(a.getInt("window_id")==win,"WINDOW_CHANGED");
-            String text=a.optString("text"), id=a.optString("resource_id");
-            if (op.equals("input") || (op.equals("tap") && !a.has("x"))) {
-                boolean guarded = a.has("expected_state");
-                Tree tree=new Tree(r,text,id,guarded);
-                check(!tree.truncated, "INCOMPLETE_TREE");
-                if (guarded) check(state(pkg,win,tree).equals(a.getString("expected_state")), "STALE_STATE");
-                check(tree.matches.size()==1,tree.matches.isEmpty()?"TARGET_NOT_FOUND":"AMBIGUOUS_TARGET");
-                AccessibilityNodeInfo n=tree.matches.get(0);
-                guard(r,pkg);
-                check(n.refresh() && n.isVisibleToUser() && n.isEnabled() && !n.isPassword() &&
-                    pkg.equals(str(n.getPackageName())) && n.getWindowId()==win &&
-                    (text.isEmpty() || text.equals(str(n.getText())) || text.equals(str(n.getContentDescription()))) &&
-                    (id.isEmpty() || id.equals(str(n.getViewIdResourceName()))),"TARGET_CHANGED");
-                if (op.equals("input")) {
-                    Bundle b=new Bundle();
-                    b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,a.getString("value"));
-                    check(n.isEditable() && n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b),"SET_TEXT_REJECTED");
-                } else {
-                    check(n.isClickable() && n.performAction(AccessibilityNodeInfo.ACTION_CLICK),"CLICK_REJECTED");
-                }
+        check(a.getInt("window_id")==win,"WINDOW_CHANGED");
+        String text=a.optString("text"), id=a.optString("resource_id");
+        Tree tree=new Tree(r,text,id,true);
+        check(!tree.truncated, "INCOMPLETE_TREE");
+        check(state(pkg,win,tree).equals(a.getString("expected_state")), "STALE_STATE");
+        if (op.equals("input") || (op.equals("tap") && !a.has("x"))) {
+            check(tree.matches.size()==1,tree.matches.isEmpty()?"TARGET_NOT_FOUND":"AMBIGUOUS_TARGET");
+            AccessibilityNodeInfo n=tree.matches.get(0);
+            guard(r,pkg);
+            check(n.refresh() && n.isVisibleToUser() && n.isEnabled() && !n.isPassword() &&
+                pkg.equals(str(n.getPackageName())) && n.getWindowId()==win &&
+                (text.isEmpty() || text.equals(str(n.getText())) || text.equals(str(n.getContentDescription()))) &&
+                (id.isEmpty() || id.equals(str(n.getViewIdResourceName()))),"TARGET_CHANGED");
+            if (op.equals("input")) {
+                Bundle b=new Bundle();
+                b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,a.getString("value"));
+                check(n.isEditable() && act(n,AccessibilityNodeInfo.ACTION_SET_TEXT,b),"SET_TEXT_REJECTED");
             } else {
-                guard(r,pkg);
-                if (op.equals("key")) {
-                    String key=a.getString("key");
-                    int code=key.equals("BACK")?KeyEvent.KEYCODE_BACK:key.equals("HOME")?KeyEvent.KEYCODE_HOME:KeyEvent.KEYCODE_ENTER;
-                    check(ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_DOWN,code),true) &&
-                        ui.injectInputEvent(new KeyEvent(KeyEvent.ACTION_UP,code),true),"KEY_REJECTED");
-                } else gesture(a,win,op.equals("swipe"));
+                check(n.isClickable() && act(n,AccessibilityNodeInfo.ACTION_CLICK,null),"CLICK_REJECTED");
             }
-            out.put("action_accepted",true);
+        } else {
+            guard(r,pkg);
+            if (op.equals("key")) {
+                String key=a.getString("key");
+                int code=key.equals("BACK")?KeyEvent.KEYCODE_BACK:key.equals("HOME")?KeyEvent.KEYCODE_HOME:KeyEvent.KEYCODE_ENTER;
+                check(inject(new KeyEvent(KeyEvent.ACTION_DOWN,code)) &&
+                    inject(new KeyEvent(KeyEvent.ACTION_UP,code)),"KEY_REJECTED");
+            } else gesture(a,win,op.equals("swipe"));
         }
-        if (a.has("expected_state")) {
-            feedback(a,out,pkg,win,a.getString("expected_state"),true);
-            return null;
-        }
-        if (a.has("wait_text") || a.has("wait_id")) {
-            long end=SystemClock.uptimeMillis()+a.optInt("wait_ms",2000);
-            while (true) {
-                long rev;
-                synchronized(events) { rev=generation; }
-                Tree t=new Tree(root(pkg),a.optString("wait_text"),a.optString("wait_id"),false);
-                if (!t.matches.isEmpty()) { out.put("matched",true); break; }
-                long left=end-SystemClock.uptimeMillis();
-                check(left>0,"WAIT_TIMEOUT");
-                synchronized(events) { if (generation==rev) events.wait(Math.min(250,left)); }
-            }
-        }
+        out.put("action_accepted",true);
+        feedback(a,out,pkg,win,a.getString("expected_state"),true);
         return null;
     }
     public static void main(String[] args) {
@@ -318,6 +317,7 @@ public final class Bridge {
                 JSONObject out=new JSONObject(); byte[] image=null;
                 try { image=handle(new JSONObject(new String(buf,"UTF-8")),out); }
                 catch (Failure e) {out.remove("nodes");out.put("error",e.getMessage());}
+                catch (SecurityException e) {out.remove("nodes");out.put("error","WINDOW_ACCESS_DENIED");}
                 catch (Exception e) {out.remove("nodes");out.put("error",e.getClass().getSimpleName());}
                 out.put("elapsed_ms",SystemClock.elapsedRealtime()-start);
                 byte[] meta=out.toString().getBytes("UTF-8");

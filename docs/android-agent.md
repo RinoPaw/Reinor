@@ -6,42 +6,77 @@ operations work without the bridge.
 
 ## Foreground UI
 
-On an owner-controlled phone with a pre-authorized shell provider supporting
-`/system/bin/su 2000 -c`, start a permanent Agent from Termux as follows.
-Select this mode locally only when screen and input access is intended.
+A permanent enrollment running under Android Shell (UID 2000) automatically
+offers foreground UI, screenshots and input to authorized controllers. Treat
+enrollment as permission to access the screen and interact with apps. Run
+under an ordinary app UID for terminal-only use. The Agent does not invoke
+su, request root, or start the bridge for temporary sessions. Older builds
+could use su from within Termux. This build only uses its existing identity.
 
-```sh
-export REINOR_ANDROID_UI=su-shell
-~/.local/bin/reinor-agent ui-doctor
-~/.local/bin/reinor-agent run -device YOUR_DEVICE
+On connection and capability refresh, the Agent reads the Android Shell
+permission grants without capturing pixels, reading nodes or injecting input.
+The gateway routes through `ui.v2`. Inspect `ui.observe` for the accessibility
+tree, `ui.capture` for screenshots, `ui.input` for node actions (text and
+selector taps), and `ui.inject` for coordinate gestures and key events.
+These are estimates. Manufacturer policies, protected windows and other
+automation clients can still prevent operations. Unknown grants are reported
+as PERMISSION_UNKNOWN. A real permission failure updates the relevant field
+on the next capability refresh. A successful operation clears the failure.
+
+Use `reinor-agent ui-doctor` with no active bridge to check the Android
+connection without interacting with the screen. The bridge starts on demand
+and exits on disconnect or after one minute idle.
+
+## Foreground interaction
+
+Upgrade Gateway and Android Agent together and rediscover the tools. This
+release removes the separate tap, input, swipe, key and wait endpoints.
+The following objects are the arguments to the discovered operation.
+
+1. Invoke `ui.observe` with `{"device_id":"phone"}`. It returns the foreground
+   package, window_id, a state fingerprint and up to 450 visible nodes. For
+   a JPEG add `screenshot:true`. Use physical pixels for gestures. Scale JPEG
+   coordinates by physical_width/width and physical_height/height.
+2. To follow changes without repeated trees, send the last state as `since`.
+   Optional `wait_ms` waits on the device for up to 10 seconds. Unchanged
+   replies omit nodes. Explicit screenshots are always fresh. Specify
+   `wait_text` or `wait_id` to wait for a particular node. Combining a selector
+   and `since` requires both the target and a change.
+3. Invoke `ui.act` with the observed package, window_id and state. For example,
+   given a two-page test form within the same window, substitute its exact state.
+
+```json
+{
+  "device_id": "phone",
+  "package": "dev.example.form",
+  "window_id": 7,
+  "state": "<state from ui.observe>",
+  "steps": [
+    {"op":"tap","text":"Next","wait_text":"Preview"},
+    {"op":"tap","text":"Preview","wait_id":"dev.example.form:id/summary"}
+  ]
+}
 ```
 
-For an Agent already running as Android shell UID 2000, select `shell`.
-Omit the variable on restart to disable the bridge. The doctor verifies
-UiAutomation initialization and prints the bridge UID and SDK. The advertised
-`ui.v1` capability reflects local configuration. A revoked grant, unsupported
-ROM, locked screen or another automation client can still prevent an operation.
-Temporary support sessions cannot use the UI tools. Like any shell-capable
-client, a controller with command execution retains the rights of the OS
-account. Only grant access to trusted controllers.
+A single step supports tap by exact text/resource_id or x/y, input by selector
+and value, swipe with x/y, to_x/to_y and duration_ms, or key BACK, HOME or
+ENTER. Plans of 2–4 steps require selectors and an explicit wait condition
+before every dependent step. Total wait budget is 10 seconds, default 2 seconds
+per step. A change must settle for at least 80 ms. The Agent rechecks the
+expected tree before each action and stops on a mismatch, incomplete tree,
+ambiguous target, cancellation, deadline, package change or window change.
 
-Use `invoke` with the current revision from `discover`. Start with
-`ui.observe` and a device ID. Optional `screenshot=true` returns a JPEG alongside
-up to 450 nodes. `screen.capture` also works on an available Windows desktop.
-Coordinates use physical pixels. Scale the displayed JPEG back to
-physical_width and physical_height before targeting a point. Use the returned
-package and window_id for changes. A unique text or resource_id can target a
-clickable node with `ui.tap` or an editable field with `ui.input`. For gestures
-use `ui.swipe`. `ui.key` accepts BACK, HOME and ENTER. Include wait_text or
-wait_id on a change to wait locally, or call `ui.wait` separately. A response
-with action_accepted and WAIT_TIMEOUT requires observation before any retry.
-Window IDs can survive in-place content changes. Inspect state before sensitive
-actions. Password nodes omit values and reject selector-based input. Screenshots
-and ordinary nodes may still contain private data. Request only what is needed.
+Read `completed`, `status`, `step_ms` and the final `observation`. A changed
+tree alone does not prove the desired business outcome. Use a specific
+postcondition. On `accepted_unconfirmed`, `unknown` or lost transport, inspect
+the screen again. Never replay a plan automatically. Previously completed
+actions are not undone. HOME and BACK may leave the expected window.
 
-The bridge runs on demand over private pipes, checks UID 2000 and exits after
-one minute idle or on disconnect. It uses Android framework internals that can
-vary across releases. No APK or boot service is installed by this feature.
+The fingerprint covers the redacted accessibility tree, package and window.
+It cannot detect pixel-only changes or content omitted by the accessibility
+service. Use `screen.capture` for a standalone JPEG. Password nodes omit values
+and reject selector actions. Images and ordinary nodes may contain private data.
+No background screen recording or model service is required.
 
 ## Build
 
@@ -81,8 +116,7 @@ install -m 700 reinor-android-arm64 "$HOME/.local/bin/reinor-agent"
 "$HOME/.local/bin/reinor-agent" join -device YOUR_DEVICE
 ```
 
-Android executes commands with `/system/bin/sh -c`, in the **Termux user
-process context**. The Termux environment and PATH are inherited from the
+Android executes commands with `/system/bin/sh -c` under the Agent identity. The Termux environment and PATH are inherited from the
 Termux session. Root access through KernelSU is deliberately not requested
 or implied by joining. Do not run the Agent as root unless a separate owner
 decision expressly authorizes it. A persistent session grants command
@@ -113,7 +147,7 @@ sharing the executable with credentials embedded (it embeds none).
 5. Disconnect/reconnect Wi-Fi and cellular connectivity and verify automatic
    reconnection and preserved credentials.
 6. Check that the Agent stops when the user terminates its process and that
-   UI calls are unavailable after restarting with the bridge disabled.
+   UI is unavailable for temporary sessions and non-shell users.
 
 Do not configure automatic startup until these checks pass on the actual
 phone.

@@ -1,6 +1,6 @@
 # Reinor
 
-**One control surface. Any network underneath.**
+**Reinor is a personal tool for one owner. Breaking changes are expected. Only the current protocol and tools are supported.** See [development rules](AGENTS.md).
 
 Reinor is a standalone **Model Context Protocol (MCP)** application for managing and executing tasks on enrolled personal devices. It is deliberately separate from the mesh, router, DNS, and proxy infrastructure.
 
@@ -13,7 +13,7 @@ Reinor is a standalone **Model Context Protocol (MCP)** application for managing
 - MCP tools and their authorization boundary.
 - Device enrollment / owner approval and online-status tracking.
 - Windows and Linux Agent command execution and their authenticated Gateway connections.
-- [Android UI](docs/android-agent.md) on permanent devices with local opt-in, native screenshots, foreground controls and event-driven waits. Use device.health for session diagnostics.
+- [Android UI](docs/android-agent.md) on permanent Android Shell enrollments with automatic permission checks, native screenshots, foreground controls and event-driven waits. Use device.health for session diagnostics.
 - Owner-authorized Windows desktop screenshot capture with Agent-advertised capability discovery; headless devices report explicit unavailability (see [desktop capture documentation](docs/desktop-capture.md)).
 - Experimental owner-authorized binary file transfer (see [native file transfer](docs/native-file-transfer.md)).
 - MCP OAuth integration and app-specific tests.
