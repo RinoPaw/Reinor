@@ -35,7 +35,12 @@ func TestAgentShellCommandPlatform(t *testing.T) {
 }
 
 func TestAgentExecuteNativeShell(t *testing.T) {
-	got := execute(wire.Envelope{Command: "echo reinor-native-shell", TimeoutMS: 5000})
+	// A cold 32-bit PowerShell start on a Windows runner can exceed 5s.
+	timeout := 5 * time.Second
+	if runtime.GOOS == "windows" {
+		timeout = 15 * time.Second
+	}
+	got := execute(wire.Envelope{Command: "echo reinor-native-shell", TimeoutMS: uint32(timeout.Milliseconds())})
 	if got.ExitCode != 0 || got.Error != "" || !strings.Contains(string(got.Stdout), "reinor-native-shell") {
 		t.Fatalf("unexpected result: exit=%d error=%q stdout=%q stderr=%q", got.ExitCode, got.Error, got.Stdout, got.Stderr)
 	}
