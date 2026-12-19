@@ -39,6 +39,7 @@ type Spec struct {
 }
 type entry struct {
 	definition Definition
+	nativeName string
 	call       mcp.ToolHandler
 }
 type Availability func(spec Definition, device string) (bool, string)
@@ -77,7 +78,7 @@ func Register[T any](r *Registry, server *mcp.Server, spec Spec, tool *mcp.Tool,
 	}
 	hash := sha256.Sum256(b)
 	d.Revision = hex.EncodeToString(hash[:])
-	r.entries[d.Name] = entry{definition: d, call: func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	r.entries[d.Name] = entry{definition: d, nativeName: tool.Name, call: func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		raw := req.Params.Arguments
 		var obj map[string]any
 		if len(raw) == 0 {

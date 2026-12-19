@@ -45,7 +45,32 @@ func (r *Registry) call(ctx context.Context, req *mcp.CallToolRequest, effect Ef
 	inner.Params = &params
 	return e.call(ctx, &inner)
 }
+// A connector may still advertise names cached before dynamic mode. Reject
+// those calls before dispatch, without reviving a second execution path.
+func (r *Registry) rejectCachedTools(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
+			for _, entry := range r.entries {
+				if entry.nativeName == "" || call.Params.Name != entry.nativeName {
+					continue
+				}
+				d := entry.definition
+				target := "query"
+				if d.Effect == Action {
+					target = "invoke"
+				}
+				log.Printf("mcp cached_tool operation=%s dispatched=false", d.Name)
+				return failure("STALE_TOOL", "Not dispatched. Refresh tools/list, call discover for "+d.Name+", then review its schema and revision before using "+target+"."), nil
+			}
+		}
+		return next(ctx, method, req)
+	}
+}
+
 func (r *Registry) Install(server *mcp.Server) {
+	if !r.native {
+		server.AddReceivingMiddleware(r.rejectCachedTools)
+	}
 	mcp.AddTool(server, &mcp.Tool{Name: "discover", Description: "Discover Gateway operations. No filters returns an index; filter by namespace or operation for full input schemas and revisions. Device availability is advisory. Use query for read operations and invoke for actions.", Annotations: annotations(true)}, func(_ context.Context, _ *mcp.CallToolRequest, args DiscoverArgs) (*mcp.CallToolResult, any, error) {
 		defs := r.Discover(args)
 		data, _ := json.Marshal(defs)

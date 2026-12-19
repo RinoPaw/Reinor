@@ -152,11 +152,6 @@ func (s *Server)ServerMetadata(w http.ResponseWriter,r *http.Request){
   "scopes_supported":[]string{Scope},
  })
 }
-func (s *Server)Challenge(w http.ResponseWriter){
- w.Header().Set("WWW-Authenticate",`Bearer resource_metadata="`+Metadata+`", scope="`+Scope+`"`)
- w.Header().Set("Cache-Control","no-store")
- http.Error(w,"OAuth authorization required",http.StatusUnauthorized)
-}
 func allowedRedirect(c Client,value string)bool {
  for _,uri:=range c.Redirects{if uri==value{return true}}
  return false
@@ -257,12 +252,13 @@ func (s *Server) issue(clientID,kind string,ttl time.Duration)(string,error){
  return prefix+"."+base64.RawURLEncoding.EncodeToString(mac.Sum(nil)),nil
 }
 func(s *Server)verify(raw,kind string)(string,error){
- parts:=strings.Split(raw,".")
- if len(parts)!=3||len(raw)>8192{return "",errors.New("invalid token")}
+ if len(raw)>8192{return "",errInvalid}
+ parts:=strings.SplitN(raw,".",4)
+ if len(parts)!=3{return "",errInvalid}
  prefix:=parts[0]+"."+parts[1]
  mac:=hmac.New(sha256.New,s.signing);_,_=mac.Write([]byte(prefix))
  sig,err:=base64.RawURLEncoding.DecodeString(parts[2])
- if err!=nil||!hmac.Equal(sig,mac.Sum(nil)){return "",errors.New("invalid token signature")}
+ if err!=nil||!hmac.Equal(sig,mac.Sum(nil)){return "",errSignature}
  body,err:=base64.RawURLEncoding.DecodeString(parts[1])
  if err!=nil{return "",err}
  var v struct{
@@ -274,9 +270,10 @@ func(s *Server)verify(raw,kind string)(string,error){
   Exp int64 `json:"exp"`
  }
  if err:=json.Unmarshal(body,&v);err!=nil{return "",err}
- if v.Iss!=Origin||v.Aud!=Resource||v.Scope!=Scope||v.Kind!=kind||time.Now().Unix()>=v.Exp{return "",errors.New("token expired or invalid claims")}
+ if v.Iss!=Origin||v.Aud!=Resource||v.Scope!=Scope||v.Kind!=kind{return "",errClaims}
+ if time.Now().Unix()>=v.Exp{return "",errExpired}
  s.mu.Lock();_,ok:=s.clients[v.ClientID];s.mu.Unlock()
- if !ok{return "",errors.New("unknown client")}
+ if !ok{return "",errClient}
  return v.ClientID,nil
 }
 func(s *Server)ValidAccess(token string)bool{_,err:=s.verify(token,"access");return err==nil}

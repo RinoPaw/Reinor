@@ -691,14 +691,7 @@ func main() {
 	// preserves the existing owner bearer token for legacy local integrations.
 	reg.Install(m)
 	login.InstallRoutes(mux)
-	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		bearerValue := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !bearer(r, controlToken) && !login.ValidAccess(bearerValue) {
-			login.Challenge(w)
-			return
-		}
-		handler.ServeHTTP(w, r)
-	}))
+	mux.Handle("/mcp", login.Protect(handler))
 	joinRoutes(mux, joins)
 	mux.HandleFunc("/agent/ws", func(w http.ResponseWriter, r *http.Request) { h.serveAgent(w, r, agentToken, joins) })
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
