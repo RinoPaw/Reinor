@@ -81,6 +81,11 @@ jobs:
           python3 android/build.py
           CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" go build -trimpath -ldflags='-s -w' -o /tmp/reinor-android-arm64 ./cmd/agent
 
+      - name: Verify observe and act on a disposable emulator
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 10
+        run: bash tests/android/emulator.sh
+
       - name: Check Android boot supervisor syntax
         run: sh -n deploy/android-apatch/reinor-boot/service.sh
       - name: Record Android artifact digest
