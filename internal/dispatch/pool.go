@@ -33,9 +33,13 @@ func New(slots int) *Pool {
 	if slots < 1 || slots > MaxSlots {
 		panic("invalid command slots")
 	}
+	tasks := slots - 1
+	if tasks == 0 {
+		tasks = 1
+	}
 	return &Pool{
 		commands: make(gate, slots),
-		tasks:    make(gate, max(1, slots-1)),
+		tasks:    make(gate, tasks),
 		files:    make(gate, 1),
 		probes:   make(gate, 1),
 		captures: make(gate, 1),

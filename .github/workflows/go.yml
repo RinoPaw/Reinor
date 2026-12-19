@@ -29,6 +29,34 @@ jobs:
           bash -n deploy/update-gateway.sh
           bash tests/update-gateway.sh
 
+  win7-386:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.20.14'
+          cache-dependency-path: go.win7.sum
+      - name: Run x86 Agent tests and build the Windows 7 executable
+        env:
+          GOARCH: '386'
+          CGO_ENABLED: '0'
+        shell: pwsh
+        run: |
+          go test -mod=readonly '-modfile=go.win7.mod' ./cmd/agent ./internal/dispatch ./internal/desktop ./internal/capability ./internal/wire
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build -mod=readonly '-modfile=go.win7.mod' -trimpath -ldflags='-s -w' -o reinor-win7-386.exe ./cmd/agent
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./reinor-win7-386.exe -help
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Exercise the x86 executable against the current Gateway
+        shell: pwsh
+        run: |
+          $env:REINOR_TEST_WIN7_EXE = (Resolve-Path ./reinor-win7-386.exe).Path
+          go test -count=1 -run '^TestWin7AgentRoundTrip$' -v ./cmd/gateway
+
   validate-windows-update:
     runs-on: windows-latest
     steps:

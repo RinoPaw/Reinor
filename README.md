@@ -59,7 +59,7 @@ GOOS=linux GOARCH=amd64 go build -o reinor-agent-linux ./cmd/agent
 
 Windows 10/11 users can download versioned Agent packages from [GitHub Releases](https://github.com/RinoPaw/Reinor/releases). The Windows amd64 ZIP includes a reusable `Start-Temporary-Support.cmd` launcher: extract it, double-click it as a standard user, and approve the temporary request via Reinor. Never send someone a developer workstation binary as a release.
 
-Release assets are built by [GitHub Actions](.github/workflows/release.yml) from explicit version tags on `main`, with `SHA256SUMS`. Publishing does not automatically deploy to existing clients or the Gateway. See [release and branch policy](docs/releasing.md). Historical Windows 7 preview packages are separate and must not be mistaken for supported Win11 builds.
+Release assets are built by [GitHub Actions](.github/workflows/release.yml) from explicit version tags on `main`, with `SHA256SUMS`. Publishing does not automatically deploy to existing clients or the Gateway. See [release and branch policy](docs/releasing.md). Windows 7 32-bit users need `reinor-win7-386.exe` from a current release. Historical previews lack the command slot handshake.
 
 ## One-time support for a friend's computer
 

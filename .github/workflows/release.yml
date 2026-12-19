@@ -43,6 +43,18 @@ jobs:
           GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o dist/reinor-darwin-arm64 ./cmd/agent
           python3 android/build.py
           CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" go build -trimpath -ldflags='-s -w' -o dist/reinor-android-arm64 ./cmd/agent
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.20.14'
+          cache-dependency-path: go.win7.sum
+      - name: Build Windows 7 x86 from this tag
+        run: |
+          set -eu
+          go test -mod=readonly -modfile=go.win7.mod ./cmd/agent ./internal/desktop ./internal/dispatch ./internal/capability ./internal/wire
+          CGO_ENABLED=0 GOOS=windows GOARCH=386 go build -mod=readonly -modfile=go.win7.mod -trimpath -ldflags='-s -w' -o dist/reinor-win7-386.exe ./cmd/agent
+          objdump -f dist/reinor-win7-386.exe | grep -F 'file format pei-i386'
+          objdump -p dist/reinor-win7-386.exe | grep -E '^MajorSubsystemVersion[[:space:]]+6$'
+          objdump -p dist/reinor-win7-386.exe | grep -E '^MinorSubsystemVersion[[:space:]]+1$'
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -50,7 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          files=(reinor-windows-amd64.exe reinor-linux-amd64 reinor-linux-arm64 reinor-darwin-amd64 reinor-darwin-arm64 reinor-android-arm64 reinor-gateway-linux-amd64 reinor-gateway-linux-arm64)
+          files=(reinor-windows-amd64.exe reinor-win7-386.exe reinor-linux-amd64 reinor-linux-arm64 reinor-darwin-amd64 reinor-darwin-arm64 reinor-android-arm64 reinor-gateway-linux-amd64 reinor-gateway-linux-arm64)
           sha256sum "${files[@]}" > SHA256SUMS
           cat > release-notes.md <<'NOTES'
           ## Upgrade order
@@ -62,6 +74,7 @@ jobs:
 
           ## Windows
           - `reinor-windows-amd64.exe`: Windows 10/11 x64
+          - `reinor-win7-386.exe`: Windows 7 x86 (32-bit), built from this tag with Go 1.20.14. This runtime no longer receives security updates.
 
           ## Linux
           - `reinor-linux-amd64`: Linux x86-64
