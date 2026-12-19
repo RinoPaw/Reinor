@@ -100,7 +100,19 @@ func (c Command) Validate() error {
 func (b *Bridge) Handle(ctx context.Context, f wire.Envelope, device string) wire.Envelope {
 	r := wire.Envelope{Type: "result", TaskID: f.TaskID}
 	var c Command
-	if len(f.Data) > 32768 || json.Unmarshal(f.Data, &c) != nil || c.Device != device || c.Validate() != nil {
+	if len(f.Data) > 32768 || json.Unmarshal(f.Data, &c) != nil || c.Device != device {
+		r.Error = "invalid UI request"
+		return r
+	}
+	if c.Op == "watch" || c.Op == "flow" {
+		var err error
+		r.Stdout, err = b.feedback(ctx, f.Data, device, c.Op)
+		if err != nil {
+			r.Error = err.Error()
+		}
+		return r
+	}
+	if c.Validate() != nil {
 		r.Error = "invalid UI request"
 		return r
 	}

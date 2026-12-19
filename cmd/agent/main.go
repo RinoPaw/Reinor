@@ -198,6 +198,10 @@ func agentFeatures(permanent bool) ([]byte, error) {
 			statuses = append(statuses, status)
 		}
 	}
+	if status, ok := capability.Find(statuses, capability.UI); ok && permanent {
+		status.ID = ui.Feedback
+		statuses = append(statuses, status)
+	}
 	return capability.Encode(statuses)
 }
 func capabilitySnapshot(taskID string, permanent bool) wire.Envelope {

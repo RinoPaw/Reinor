@@ -13,9 +13,10 @@ import (
 )
 
 func registerUI(m *mcp.Server, h *hub, reg *operation.Registry) {
+	registerFeedback(m, h, reg)
 	for name, description := range map[string]string{
 		"screen.capture": "Capture owner-authorized screen as JPEG on Android or desktop. Optional max_width (320..3840) and quality (35..90).",
-		"ui.observe":     "Inspect visible foreground nodes, physical bounds, package and window_id. Optional screenshot=true or expected package. May disclose personal content.",
+		"ui.observe":     "Inspect visible foreground nodes, physical bounds, package, window_id and state on feedback-capable devices. Optional screenshot=true or expected package. May disclose personal content.",
 		"ui.tap":         "Tap a unique clickable text/resource_id or physical x,y. Never retry blindly.",
 		"ui.input":       "Replace text in a unique editable field matched by text/resource_id with value. No passwords.",
 		"ui.swipe":       "Swipe from physical x,y to to_x,to_y with optional duration_ms (50..2000).",

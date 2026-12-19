@@ -142,6 +142,72 @@ public final class Bridge {
             throw e;
         }
     }
+    // Fingerprint only the redacted data exposed to the caller. Include window
+    // identity even when two apps render an otherwise identical tree.
+    private static String state(String pkg, int win, Tree tree) throws Exception {
+        byte[] data = new JSONArray().put(pkg).put(win).put(tree.truncated).put(tree.nodes)
+            .toString().getBytes("UTF-8");
+        byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(data);
+        StringBuilder key = new StringBuilder(64);
+        for (byte b : digest) {
+            key.append(Character.forDigit((b & 255) >>> 4,16));
+            key.append(Character.forDigit(b & 15,16));
+        }
+        return key.toString();
+    }
+
+    private static void describe(JSONObject out, Tree tree, String key) throws Exception {
+        out.put("state",key).put("truncated",tree.truncated).put("nodes",tree.nodes);
+    }
+
+    // Re-read after accessibility events. A bounded fallback covers missing
+    // events. No image or node cache survives a request.
+    private static void feedback(JSONObject a, JSONObject out, String pkg, int window,
+                                 String previous, boolean action) throws Exception {
+        long end = SystemClock.uptimeMillis() + a.optInt("wait_ms", action ? 2000 : 0);
+        String candidate = null;
+        long first = 0;
+        for (;;) {
+            long rev;
+            synchronized (events) { rev = generation; }
+            AccessibilityNodeInfo active = root(pkg);
+            int win = active.getWindowId();
+            check(!action || win == window, "WINDOW_CHANGED");
+            Tree tree = new Tree(active,a.optString("wait_text"),a.optString("wait_id"),true);
+            guard(active,pkg);
+            String key = state(pkg,win,tree);
+            long now = SystemClock.uptimeMillis();
+            out.put("window_id",win).put("state",key).put("truncated",tree.truncated);
+            if (!action) {
+                if (!key.equals(previous)) {
+                    describe(out,tree,key);
+                    return;
+                }
+                if (now >= end) {
+                    out.put("unchanged",true);
+                    return;
+                }
+            } else {
+                check(!tree.truncated,"INCOMPLETE_TREE");
+                // Require the same changed result twice, separated by a short
+                // settling interval, before allowing a dependent action.
+                if (!key.equals(previous) && !tree.matches.isEmpty()) {
+                    if (!key.equals(candidate)) { candidate = key; first = now; }
+                    else if (now-first >= 80) {
+                        describe(out,tree,key);
+                        out.put("matched",true);
+                        return;
+                    }
+                } else candidate = null;
+                check(now < end, "WAIT_TIMEOUT");
+            }
+            long delay = candidate == null ? 250 : Math.max(1,80-(now-first));
+            synchronized (events) {
+                if (generation == rev) events.wait(Math.max(1,Math.min(delay,end-now)));
+            }
+        }
+    }
+
     private static byte[] handle(JSONObject a, JSONObject out) throws Exception {
         String op=a.getString("op"), pkg=a.optString("package");
         if (op.equals("probe")) {
@@ -152,10 +218,14 @@ public final class Bridge {
         String foreground=str(r.getPackageName());
         int win=r.getWindowId();
         out.put("package",foreground).put("window_id",win);
+        if (op.equals("watch")) {
+            feedback(a,out,foreground,win,a.optString("since"),false);
+            return null;
+        }
         if (op.equals("observe") || op.equals("capture")) {
             if (op.equals("observe")) {
                 Tree t=new Tree(r,"","",true);
-                out.put("nodes",t.nodes).put("truncated",t.truncated);
+                describe(out,t,state(foreground,win,t));
             }
             byte[] bytes=null;
             if (op.equals("capture") || a.optBoolean("screenshot")) {
@@ -183,8 +253,10 @@ public final class Bridge {
             check(a.getInt("window_id")==win,"WINDOW_CHANGED");
             String text=a.optString("text"), id=a.optString("resource_id");
             if (op.equals("input") || (op.equals("tap") && !a.has("x"))) {
-                Tree tree=new Tree(r,text,id,false);
+                boolean guarded = a.has("expected_state");
+                Tree tree=new Tree(r,text,id,guarded);
                 check(!tree.truncated, "INCOMPLETE_TREE");
+                if (guarded) check(state(pkg,win,tree).equals(a.getString("expected_state")), "STALE_STATE");
                 check(tree.matches.size()==1,tree.matches.isEmpty()?"TARGET_NOT_FOUND":"AMBIGUOUS_TARGET");
                 AccessibilityNodeInfo n=tree.matches.get(0);
                 guard(r,pkg);
@@ -209,6 +281,10 @@ public final class Bridge {
                 } else gesture(a,win,op.equals("swipe"));
             }
             out.put("action_accepted",true);
+        }
+        if (a.has("expected_state")) {
+            feedback(a,out,pkg,win,a.getString("expected_state"),true);
+            return null;
         }
         if (a.has("wait_text") || a.has("wait_id")) {
             long end=SystemClock.uptimeMillis()+a.optInt("wait_ms",2000);
@@ -245,7 +321,12 @@ public final class Bridge {
                 catch (Exception e) {out.remove("nodes");out.put("error",e.getClass().getSimpleName());}
                 out.put("elapsed_ms",SystemClock.elapsedRealtime()-start);
                 byte[] meta=out.toString().getBytes("UTF-8");
-                if (meta.length>1048576) {meta="{\"error\":\"TREE_TOO_LARGE\"}".getBytes("UTF-8");image=null;}
+                if (meta.length>1048576) {
+                    out.remove("nodes");
+                    out.put("error","TREE_TOO_LARGE");
+                    meta=out.toString().getBytes("UTF-8");
+                    image=null;
+                }
                 pipe.writeInt(meta.length);pipe.write(meta);
                 pipe.writeInt(image==null?0:image.length);
                 if (image!=null) pipe.write(image);
