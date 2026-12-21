@@ -30,6 +30,7 @@ type Client struct {
  ID string `json:"client_id"`
  Redirects []string `json:"redirect_uris"`
  Name string `json:"client_name,omitempty"`
+ Auth *ClientAuth `json:"auth,omitempty"`
 }
 type Code struct{
  ClientID string
@@ -110,35 +111,6 @@ func validCallback(raw string) bool {
  ip:=net.ParseIP(host)
  return ip!=nil&&ip.IsLoopback()
 }
-func (s *Server)Register(w http.ResponseWriter,r *http.Request){
- if r.Method!=http.MethodPost{oauthError(w,405,"invalid_request");return}
- var request struct{
-  Redirects []string `json:"redirect_uris"`
-  Name string `json:"client_name"`
-  AuthMethod string `json:"token_endpoint_auth_method"`
- }
- d:=json.NewDecoder(io.LimitReader(r.Body,16<<10));d.DisallowUnknownFields()
- // DCR permits additional optional metadata fields, so decode permissively.
- _=d
- var raw map[string]json.RawMessage
- if err:=json.NewDecoder(io.LimitReader(r.Body,16<<10)).Decode(&raw);err!=nil{oauthError(w,400,"invalid_client_metadata");return}
- if err:=json.Unmarshal(raw["redirect_uris"],&request.Redirects);err!=nil||len(request.Redirects)==0||len(request.Redirects)>8{oauthError(w,400,"invalid_redirect_uri");return}
- for _,item:=range request.Redirects{if !validCallback(item){oauthError(w,400,"invalid_redirect_uri");return}}
- _=json.Unmarshal(raw["client_name"],&request.Name)
- _=json.Unmarshal(raw["token_endpoint_auth_method"],&request.AuthMethod)
- if request.AuthMethod!=""&&request.AuthMethod!="none"{oauthError(w,400,"invalid_client_metadata");return}
- if len(request.Name)>160{request.Name=request.Name[:160]}
- id,err:=random("mcp_");if err!=nil{oauthError(w,500,"server_error");return}
- client:=Client{ID:id,Redirects:request.Redirects,Name:request.Name}
- s.mu.Lock()
- next:=make(map[string]Client,len(s.clients)+1)
- for k,v:=range s.clients{next[k]=v}
- next[id]=client
- err=s.saveClients(next)
- s.mu.Unlock()
- if err!=nil{oauthError(w,500,"server_error");return}
- jsonReply(w,201,map[string]any{"client_id":id,"client_id_issued_at":time.Now().Unix(),"redirect_uris":client.Redirects,"client_name":client.Name,"token_endpoint_auth_method":"none","grant_types":[]string{"authorization_code","refresh_token"},"response_types":[]string{"code"}})
-}
 func (s *Server)ResourceMetadata(w http.ResponseWriter,r *http.Request){
  if r.Method!=http.MethodGet{oauthError(w,405,"invalid_request");return}
  jsonReply(w,200,map[string]any{"resource":Resource,"authorization_servers":[]string{Origin},"scopes_supported":[]string{Scope},"bearer_methods_supported":[]string{"header"}})
@@ -148,7 +120,7 @@ func (s *Server)ServerMetadata(w http.ResponseWriter,r *http.Request){
  jsonReply(w,200,map[string]any{
   "issuer":Origin,"authorization_response_iss_parameter_supported":true,"authorization_endpoint":Origin+"/authorize","token_endpoint":Origin+"/token","registration_endpoint":Origin+"/register",
   "response_types_supported":[]string{"code"},"grant_types_supported":[]string{"authorization_code","refresh_token"},
-  "code_challenge_methods_supported":[]string{"S256"},"token_endpoint_auth_methods_supported":[]string{"none"},
+  "code_challenge_methods_supported":[]string{"S256"},"token_endpoint_auth_methods_supported":[]string{authBasic,authPost,authNone},
   "scopes_supported":[]string{Scope},
  })
 }
@@ -281,11 +253,13 @@ func(s *Server)Token(w http.ResponseWriter,r *http.Request){
  if r.Method!=http.MethodPost{oauthError(w,405,"invalid_request");return}
  r.Body=http.MaxBytesReader(w,r.Body,16384)
  if err:=r.ParseForm();err!=nil{oauthError(w,400,"invalid_request");return}
- id:=r.PostForm.Get("client_id")
+ id,ok:=s.authenticateClient(r)
+ if !ok{
+  if len(r.Header.Values("Authorization"))>0 {w.Header().Set("WWW-Authenticate",`Basic realm="Reinor"`)}
+  oauthError(w,401,"invalid_client");return
+ }
  resource:=r.PostForm.Get("resource")
  if resource!=""&&resource!=Resource{oauthError(w,400,"invalid_target");return}
- s.mu.Lock();_,exists:=s.clients[id];s.mu.Unlock()
- if !exists{oauthError(w,401,"invalid_client");return}
  switch r.PostForm.Get("grant_type"){
  case "authorization_code":
   code:=r.PostForm.Get("code")

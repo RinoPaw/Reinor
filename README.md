@@ -83,9 +83,11 @@ This example invokes `Get-Service MySQL80` on Windows. Encoding is only a transp
 
 Reinor's OAuth server supports dynamic registration for **any MCP client** with an HTTPS callback URI, including Gemini's `https://oauth-redirect.googleusercontent.com/r/...`, and loopback HTTP callbacks for local native applications. No platform-specific hostname or path allowlist is required.
 
-Registration: `POST https://xuhuaai.top/register` with `redirect_uris` and public-client `token_endpoint_auth_method: "none"`. OAuth authorization always requires the Gateway owner's control token, and the consent page displays the claimed client name and **exact callback URL**. The callback must match the registered URI byte-for-byte. Arbitrary non-TLS remote callbacks, fragments, credentials in URI, and malformed addresses are rejected.
+Use `https://xuhuaai.top/mcp` with automatic discovery at `https://xuhuaai.top/.well-known/oauth-authorization-server`. The Gateway accepts `POST /register` with `redirect_uris` and optional `client_name`. Public clients must send `token_endpoint_auth_method` set to `none`. Confidential clients can select `client_secret_basic` (the RFC 7591 default when omitted) or `client_secret_post`. Registration returns the generated secret once. Store it securely. The registry keeps only its digest. The same authentication method is required for both code exchange and refresh.
 
-Metadata discovery: `https://xuhuaai.top/.well-known/oauth-authorization-server`, MCP endpoint `https://xuhuaai.top/mcp`. Registration issues a public client ID without a client secret. Google Gemini may present a manual client ID/secret fallback if it does not complete dynamic registration. Do not enter the Gateway owner control token as an OAuth client secret.
+For Gemini, try automatic registration first. If prompted for manual setup, register its exact displayed redirect URI and use the issued client ID and secret with the matching authentication method. Never enter the Gateway control token in an app's client secret field. Only enter it on the trusted Reinor consent page after checking the exact callback URL. Every client still requires S256 PKCE and owner approval.
+
+**Gateway upgrade.** Deploy the Gateway alone. Existing public registrations and device bindings stay intact. New clients that omit the method receive Basic credentials. Verify discovery lists all three methods, then run `go test ./internal/oauthlocal ./cmd/gateway` and check a new connection through consent.
 
 ## Operational compatibility
 
