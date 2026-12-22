@@ -119,11 +119,19 @@ func (b *Bridge) Handle(ctx context.Context, f wire.Envelope, device string) wir
 		ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
 		defer cancel()
 		var err error
-		r.Stdout, err = runFlow(ctx, *c.Plan, func(ctx context.Context, step Command, data []byte) ([]byte, []byte, error) {
+		call := func(ctx context.Context, step Command, data []byte) ([]byte, []byte, error) {
 			meta, img, err := b.Call(ctx, data)
 			b.record(step, meta)
 			return meta, img, err
-		})
+		}
+		if c.Plan.WaitRegion != nil {
+			r.Stdout, r.Data, err = visualTap(ctx, *c.Plan, call)
+			if len(r.Data) > 0 {
+				r.MIMEType = "image/jpeg"
+			}
+		} else {
+			r.Stdout, err = runFlow(ctx, *c.Plan, call)
+		}
 		if err != nil {
 			r.Error = err.Error()
 		}

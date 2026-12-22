@@ -22,6 +22,14 @@ func (h *hub) interact(ctx context.Context, c ui.Command) *mcp.CallToolResult {
 		return fail("online permanent device required")
 	}
 	status, _ := capability.Find(a.capabilities, capability.UI)
+	visual := c.Op == "act" && c.Plan.WaitRegion != nil
+	if visual {
+		supported, ok := capability.Find(a.capabilities, ui.VisualFeedback)
+		if !ok || !supported.Available {
+			h.mu.Unlock()
+			return fail("ui.visual.v1 unavailable; update Android Agent before tapping")
+		}
+	}
 	desktop, _ := capability.Find(a.capabilities, capability.DesktopCapture)
 	h.mu.Unlock()
 	data, err := json.Marshal(c)
@@ -52,17 +60,22 @@ func (h *hub) interact(ctx context.Context, c ui.Command) *mcp.CallToolResult {
 		return fail("invalid UI response")
 	}
 	meta["device_id"] = c.Device
-	if meta["error"] != nil {
+	failed := meta["error"] != nil
+	if failed && !(visual && len(r.Data) > 0 && meta["status"] == "accepted_unconfirmed") {
 		return result(meta, true)
 	}
-	if len(r.Data) > 0 && (c.Op == "capture" || c.Screenshot) {
+	if len(r.Data) > 0 && (c.Op == "capture" || c.Screenshot || visual) {
 		if r.MIMEType != "image/jpeg" || len(r.Data) < 2 || r.Data[0] != 255 || r.Data[1] != 216 {
 			return fail("invalid screenshot")
 		}
 		meta["mime_type"] = r.MIMEType
-		res := result(meta, false)
+		res := result(meta, failed)
 		res.Content = append(res.Content, &mcp.ImageContent{MIMEType: r.MIMEType, Data: r.Data})
 		return res
+	}
+	if visual && len(r.Data) == 0 {
+		meta["error"] = "missing visual feedback; observe before continuing"
+		return result(meta, true)
 	}
 	if c.Op == "capture" || c.Screenshot {
 		return fail("missing screenshot")

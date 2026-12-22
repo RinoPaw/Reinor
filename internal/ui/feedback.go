@@ -47,12 +47,21 @@ type Step struct {
 	WaitMS   int     `json:"wait_ms,omitempty" jsonschema:"Default 2000 ms. Total budget 10000 ms."`
 }
 
+// Region uses physical display pixels with exclusive right and bottom edges.
+type Region struct {
+	Left   int `json:"left"`
+	Top    int `json:"top"`
+	Right  int `json:"right"`
+	Bottom int `json:"bottom"`
+}
+
 type Flow struct {
-	Device  string `json:"device_id"`
-	Package string `json:"package"`
-	Window  *int   `json:"window_id"`
-	State   string `json:"state" jsonschema:"Exact state from ui.observe"`
-	Steps   []Step `json:"steps" jsonschema:"1 to 4 steps. Intermediate steps need wait_text or wait_id. Stop on any failed check."`
+	WaitRegion *Region `json:"wait_region,omitempty" jsonschema:"One tap only. Compare this physical rectangle before and after. Returns a full JPEG. Verify its content before continuing."`
+	Device     string  `json:"device_id"`
+	Package    string  `json:"package"`
+	Window     *int    `json:"window_id"`
+	State      string  `json:"state" jsonschema:"Exact state from ui.observe"`
+	Steps      []Step  `json:"steps" jsonschema:"1 to 4 steps. Intermediate steps need wait_text or wait_id. Stop on any failed check."`
 }
 
 func validState(s string) bool {
@@ -72,6 +81,14 @@ func (s Step) command(f Flow) Command {
 func (f Flow) Validate() error {
 	if len(f.Steps) < 1 || len(f.Steps) > 4 || !validState(f.State) {
 		return errors.New("flow requires an observed state and 1..4 steps")
+	}
+	if r := f.WaitRegion; r != nil {
+		if len(f.Steps) != 1 || f.Steps[0].Op != "tap" ||
+			(f.Steps[0].WaitMS != 0 && f.Steps[0].WaitMS < 300) || f.Steps[0].WaitText != "" || f.Steps[0].WaitID != "" ||
+			r.Left < 0 || r.Top < 0 || r.Left > 32752 || r.Top > 32752 ||
+			r.Right > 32768 || r.Bottom > 32768 || r.Right < r.Left+16 || r.Bottom < r.Top+16 {
+			return errors.New("wait_region requires one tap, wait_ms >= 300 or default, no text/id wait and a physical rectangle at least 16x16")
+		}
 	}
 	total := 0
 	for i, step := range f.Steps {
