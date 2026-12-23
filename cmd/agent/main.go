@@ -90,6 +90,15 @@ func shellExecutableForOS(goos string) string {
 func agentShellCommand(ctx context.Context, command string) *exec.Cmd {
 	shell := shellExecutableForOS(runtime.GOOS)
 	if runtime.GOOS == "windows" {
+		// Leave room for executable name, flags and worst-case Windows
+		// argument quoting. Read larger scripts as one UTF-8 input so
+		// multiline constructs are parsed together, without a temp file.
+		if len(command) > 12<<10 {
+			const readScript = `$reader = New-Object System.IO.StreamReader -ArgumentList ([Console]::OpenStandardInput()), ([Text.Encoding]::UTF8); . ([ScriptBlock]::Create($reader.ReadToEnd()))`
+			cmd := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-Command", readScript)
+			cmd.Stdin = strings.NewReader(command)
+			return cmd
+		}
 		return exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-Command", command)
 	}
 	cmd := exec.CommandContext(ctx, shell, "-c", command)
@@ -106,8 +115,8 @@ func executeWithContext(parent context.Context, f wire.Envelope) wire.Envelope {
 }
 func executeWithProgress(parent context.Context, f wire.Envelope, progress func(wire.Envelope) error) wire.Envelope {
 	reply := wire.Envelope{Type: "result", TaskID: f.TaskID}
-	if len(f.Command) == 0 || len(f.Command) > 4096 {
-		reply.Error = "invalid command"
+	if err := wire.ValidateCommand(f.Command); err != nil {
+		reply.Error = err.Error()
 		return reply
 	}
 	ms := f.TimeoutMS

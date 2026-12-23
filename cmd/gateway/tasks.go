@@ -10,9 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
@@ -118,9 +116,6 @@ func submitTask(h *hub, s *task.Store, args submitTaskArgs) (task.Record, error)
 	cmd, err := decodeExecuteCommand(args.execArgs)
 	if err != nil {
 		return task.Record{}, err
-	}
-	if len(cmd) == 0 || len(cmd) > 4096 || !utf8.ValidString(cmd) || strings.ContainsRune(cmd, 0) {
-		return task.Record{}, errors.New("invalid command")
 	}
 	if !validDeviceID.MatchString(args.DeviceID) {
 		return task.Record{}, errors.New("invalid device_id")
@@ -281,7 +276,7 @@ func registerTaskTools(m *mcp.Server, h *hub, s *task.Store, reg *operation.Regi
 		}
 		return result(r, false), nil, nil
 	})
-	operation.Register(reg, m, operation.Spec{Name: "task.submit", Effect: operation.Action, Version: "1", Requires: []string{"online", capability.AsyncTask}}, &mcp.Tool{Name: "submit_task", Description: "Start a command on an online task-capable device and return a persistent task ID. Does not retry after disconnect. Runs with the Agent account's privileges."}, func(_ context.Context, _ *mcp.CallToolRequest, args submitTaskArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "task.submit", Effect: operation.Action, Version: "2", Requires: []string{"online", capability.AsyncTask}}, &mcp.Tool{Name: "submit_task", Description: "Start a command on an online task-capable device and return a persistent task ID. Limit 65536 UTF-8 bytes after decoding. Does not retry after disconnect. Runs with the Agent account's privileges."}, func(_ context.Context, _ *mcp.CallToolRequest, args submitTaskArgs) (*mcp.CallToolResult, any, error) {
 		r, err := submitTask(h, s, args)
 		if err != nil {
 			return result(map[string]string{"error": err.Error()}, true), nil, nil

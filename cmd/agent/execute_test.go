@@ -47,11 +47,21 @@ func TestAgentExecuteNativeShell(t *testing.T) {
 }
 
 func TestAgentExecuteInvalidCommand(t *testing.T) {
-	for _, c := range []string{"", strings.Repeat("x", 4097)} {
+	for _, c := range []string{"", strings.Repeat("x", 65537), "a\x00b", "\xff"} {
 		got := execute(wire.Envelope{Command: c, TimeoutMS: 1000})
-		if got.Error != "invalid command" {
+		if got.Error == "" {
 			t.Fatalf("expected invalid command rejection for length %d, got %q", len(c), got.Error)
 		}
+	}
+}
+
+func TestAgentExecuteFullCommand(t *testing.T) {
+	// Pad a comment to the byte limit and check that the final line ran.
+	prefix, suffix := "# 中文 ", "\necho command-end"
+	command := prefix + strings.Repeat("x", 65536-len(prefix)-len(suffix)) + suffix
+	got := execute(wire.Envelope{Command: command, TimeoutMS: 20000})
+	if got.Error != "" || got.ExitCode != 0 || strings.TrimSpace(string(got.Stdout)) != "command-end" {
+		t.Fatalf("64 KiB command: exit=%d error=%q stdout=%q stderr=%q", got.ExitCode, got.Error, got.Stdout, got.Stderr)
 	}
 }
 

@@ -67,7 +67,7 @@ The Agent supports `join -temporary -device temp-friend-mysql`. Temporary reques
 
 ## Optional Base64 command text
 
-The MCP `execute_command` tool accepts an optional boolean `base64` argument, defaulting to `false`. When enabled, `command` must be standard (padded) RFC 4648 Base64 encoding of a UTF-8 native shell command. Gateway decodes it before normal validation and dispatch. The decoded command must be at most 4096 bytes, and invalid Base64, malformed UTF-8, and NUL bytes are rejected.
+The MCP `execute_command` tool accepts an optional boolean `base64` argument, defaulting to `false`. When enabled, `command` must be standard (padded) RFC 4648 Base64 encoding of a UTF-8 native shell command. Gateway decodes it before normal validation and dispatch. Both `command.execute` and `task.submit` accept up to 64 KiB (65,536 bytes) of decoded UTF-8 text, and invalid Base64, malformed UTF-8, and NUL bytes are rejected.
 
 ```json
 {

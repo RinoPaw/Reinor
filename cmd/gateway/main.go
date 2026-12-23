@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
@@ -251,8 +250,8 @@ func (h *hub) deviceCapabilities(ctx context.Context, deviceID string) ([]capabi
 }
 
 func (h *hub) execute(ctx context.Context, deviceID, cmd string, timeout time.Duration) (wire.Envelope, error) {
-	if len(cmd) == 0 || len(cmd) > 4096 {
-		return wire.Envelope{}, errors.New("invalid command")
+	if err := wire.ValidateCommand(cmd); err != nil {
+		return wire.Envelope{}, err
 	}
 	return h.dispatch(ctx, deviceID, wire.Envelope{Type: "execute", Command: cmd}, timeout)
 }
@@ -547,30 +546,28 @@ func (h *hub) serveAgent(w http.ResponseWriter, r *http.Request, token string, j
 type noArgs struct{}
 type execArgs struct {
 	DeviceID string `json:"device_id" jsonschema:"Device ID from list_devices"`
-	Command  string `json:"command" jsonschema:"Native shell command, or standard Base64-encoded UTF-8 command when base64 is true"`
+	Command  string `json:"command" jsonschema:"Native shell command, at most 65536 UTF-8 bytes after optional standard Base64 decoding"`
 	Base64   bool   `json:"base64,omitempty" jsonschema:"Decode the command as standard RFC 4648 Base64 UTF-8 before execution; defaults to false, does not change privileges"`
 }
 
 // decodeExecuteCommand operates before dispatch, so both input forms share
-// the same 4096-byte decoded command limit and Agent execution semantics.
+// the same decoded command limit and Agent execution semantics.
 func decodeExecuteCommand(args execArgs) (string, error) {
-	if !args.Base64 {
-		return args.Command, nil
+	command := args.Command
+	if args.Base64 {
+		if len(command) == 0 || len(command) > base64.StdEncoding.EncodedLen(wire.MaxCommandBytes) {
+			return "", errors.New("invalid Base64 command length")
+		}
+		decoded, err := base64.StdEncoding.Strict().DecodeString(command)
+		if err != nil {
+			return "", errors.New("invalid Base64 command")
+		}
+		command = string(decoded)
 	}
-	if len(args.Command) == 0 || len(args.Command) > base64.StdEncoding.EncodedLen(4096) {
-		return "", errors.New("invalid Base64 command length")
+	if err := wire.ValidateCommand(command); err != nil {
+		return "", err
 	}
-	decoded, err := base64.StdEncoding.Strict().DecodeString(args.Command)
-	if err != nil {
-		return "", errors.New("invalid Base64 command")
-	}
-	if len(decoded) == 0 || len(decoded) > 4096 {
-		return "", errors.New("invalid command")
-	}
-	if !utf8.Valid(decoded) || strings.ContainsRune(string(decoded), '\x00') {
-		return "", errors.New("decoded command must contain valid UTF-8 without NUL")
-	}
-	return string(decoded), nil
+	return command, nil
 }
 
 type deviceArgs struct {
@@ -587,7 +584,7 @@ func result(content any, isError bool) *mcp.CallToolResult {
 	return &mcp.CallToolResult{IsError: isError, Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
 }
 func registerExecuteTool(m *mcp.Server, h *hub, reg *operation.Registry) {
-	operation.Register(reg, m, operation.Spec{Name: "command.execute", Effect: operation.Action, Version: "1", Requires: []string{"online"}}, &mcp.Tool{Name: "execute_command", Description: "Run a native OS shell command (PowerShell on Windows, /bin/sh on Linux) on an online device. May change files or system state. Optional base64=true decodes standard Base64 UTF-8 command text; the command still has full execution privileges."}, func(ctx context.Context, req *mcp.CallToolRequest, args execArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "command.execute", Effect: operation.Action, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "execute_command", Description: "Run a native OS shell command (PowerShell on Windows, /bin/sh on Linux) on an online device. May change files or system state. Limit 65536 UTF-8 bytes after optional standard Base64 decoding. Use file.write_batch for file contents."}, func(ctx context.Context, req *mcp.CallToolRequest, args execArgs) (*mcp.CallToolResult, any, error) {
 		command, err := decodeExecuteCommand(args)
 		if err != nil {
 			return result(map[string]string{"error": err.Error()}, true), nil, nil

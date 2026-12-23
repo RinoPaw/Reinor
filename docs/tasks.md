@@ -18,7 +18,11 @@ and revisions. Native equivalents remain in dual mode.
   pending and can be cancelled. Queue time does not consume execution time.
   No request moves to a new connection or retries after dispatch.
 - Execution timeout: 1-3600 seconds, default 300. Synchronous commands
-  remain bounded at 20 seconds. Base64 is the optional command argument.
+  remain bounded at 20 seconds. Both paths accept at most 65,536 UTF-8 bytes after optional
+  Base64 decoding. Upgrade Agent and Gateway together, then rediscover.
+  On Windows, scripts over 12 KiB are read as one UTF-8 script from standard
+  input to avoid the process command-line limit. The script cannot reuse
+  standard input for interactive prompts.
 - Optional idempotency_key: use a fresh random 16-128 byte key for a new request; reuse it on retry. The same device, decoded command and timeout return the durable original task, even if the device is offline. A changed command or timeout with the same key is rejected. Keys are not stored in plaintext.
 - States: pending, dispatched, running, succeeded, failed, timed_out,
   cancelled, unknown. Dispatched means attempting delivery. Running is
