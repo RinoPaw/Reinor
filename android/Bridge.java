@@ -238,9 +238,11 @@ public final class Bridge {
         out.put("package",foreground).put("window_id",win);
         if (op.equals("observe") || op.equals("capture")) {
             if (op.equals("observe")) {
+                if (a.has("window_id")) check(win==a.getInt("window_id"),"WINDOW_CHANGED");
                 feedback(a,out,foreground,win,a.optString("since"),false);
                 r = root(foreground);
                 check(r.getWindowId()==out.getInt("window_id"),"WINDOW_CHANGED");
+                if (a.has("window_id")) check(r.getWindowId()==win,"WINDOW_CHANGED");
             }
             byte[] bytes=null;
             if (op.equals("capture") || a.optBoolean("screenshot")) {

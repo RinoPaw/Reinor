@@ -27,6 +27,9 @@ func TestUIRegistrationAndSession(t *testing.T) {
 		if d.Name != "ui.observe" && d.Name != "ui.act" {
 			t.Fatalf("unexpected UI entrypoint %s", d.Name)
 		}
+		if d.Name == "ui.act" && d.InputSchema.Properties["wait_region"] == nil {
+			t.Fatal("missing visual wait in ui.act schema")
+		}
 		if d.InputSchema.Properties["device_id"] == nil {
 			t.Fatalf("missing device_id for %s", d.Name)
 		}

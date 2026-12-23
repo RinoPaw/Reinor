@@ -78,6 +78,45 @@ service. Use `screen.capture` for a standalone JPEG. Password nodes omit values
 and reject selector actions. Images and ordinary nodes may contain private data.
 No background screen recording or model service is required.
 
+### Visual feedback for a single tap
+
+Upgrade the Android Agent and Gateway together, then refresh discovery.
+The Gateway requires the Agent to advertise `ui.visual.v1` before dispatch.
+Ordinary plans still use tree feedback only. For an image-only page, add
+these fields to a fresh `ui.act` request with device, package, window and state:
+
+```json
+{
+  "steps": [{"op":"tap","x":540,"y":1700,"wait_ms":2500}],
+  "wait_region": {"left":40,"top":420,"right":1020,"bottom":700}
+}
+```
+
+Replace the example coordinates using the observed physical display. Right
+and bottom are exclusive. Choose a rectangle at least 16 by 16 pixels around
+the changing content. Exclude clocks, animated controls and button highlights.
+For selection verification use the option itself. Do not combine with
+text/id waits or another step. The default wait is 2000 ms (300..10000).
+
+This opts into local screenshots and sends the **full final JPEG** (up to
+720 px wide) alongside the observation. The Agent checks the original tree
+and window, dispatches once and samples the region at least 120 ms apart.
+A channel delta over 24 counts as a changed sample. Two samples must each
+differ from baseline by at least 1% and differ from each other by less
+than 0.3%. The budget starts after dispatch feedback. An in-flight capture
+can finish after the deadline. Inspect elapsed_ms for total time.
+
+- `region_changed` confirms a stable visual difference only. Inspect the
+  screenshot for the intended result. A stable loading screen can also match.
+- `accepted_unconfirmed` with `VISUAL_TIMEOUT` reports zero confirmed steps
+  and includes the last valid frame when available. Never repeat blindly.
+- Window or display changes stop observation and discard image data.
+
+Verify with a same-window fixture that updates the button immediately and
+the body after 800 ms. Watch only the body. Check an unchanged body and a
+window switch separately. Check that a device without the feature refuses
+the request before dispatch.
+
 ## Build
 
 Build on Windows with Go 1.25+ and Android NDK 28 (adjust NDK path and API

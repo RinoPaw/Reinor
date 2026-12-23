@@ -20,7 +20,7 @@ func registerUI(m *mcp.Server, h *hub, reg *operation.Registry) {
 		func(ctx context.Context, _ *mcp.CallToolRequest, args ui.Observe) (*mcp.CallToolResult, any, error) {
 			return h.interact(ctx, args.Command("observe")), nil, nil
 		})
-	operation.Register(reg, m, spec("ui.act", capability.UI), &mcp.Tool{Name: "ui_act", Description: "Run 1..4 Android steps against a fresh ui.observe state. Wait for changed, stable UI in the same window. Multi-step plans require unique selectors and explicit intermediate conditions. Inspect completed and status. Never replay blindly."},
+	operation.Register(reg, m, spec("ui.act", capability.UI), &mcp.Tool{Name: "ui_act", Description: "Run 1..4 Android steps against a fresh ui.observe state. Wait for changed, stable UI in the same window. Multi-step plans require unique selectors and explicit intermediate conditions. Inspect completed and status. Optional wait_region for a single tap returns a full screenshot. Inspect it even on timeout. Never replay blindly."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, args ui.Flow) (*mcp.CallToolResult, any, error) {
 			return h.interact(ctx, ui.Command{Request: ui.Request{Device: args.Device}, Op: "act", Plan: &args}), nil, nil
 		})

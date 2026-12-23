@@ -11,10 +11,11 @@ import (
 // ui.v2 routes guarded foreground requests. The finer entries are independent
 // observations; no startup screenshot, accessibility connection or test tap.
 const (
-	observeID = "ui.observe"
-	captureID = "ui.capture"
-	inputID   = "ui.input"
-	injectID  = "ui.inject"
+	VisualFeedback = "ui.visual.v1"
+	observeID      = "ui.observe"
+	captureID      = "ui.capture"
+	inputID        = "ui.input"
+	injectID       = "ui.inject"
 )
 
 type observations struct {
@@ -60,6 +61,7 @@ func (o *observations) statuses(uid int, launcher bool, dump string) []capabilit
 	tree := reason("RETRIEVE_WINDOW_CONTENT")
 	return []capability.Status{
 		status(capability.UI, base),
+		status(VisualFeedback, base),
 		status(observeID, tree),
 		status(captureID, reason("READ_FRAME_BUFFER")),
 		status(inputID, tree),
