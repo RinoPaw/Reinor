@@ -17,6 +17,7 @@ import (
 
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
+	"github.com/RinoPaw/Reinor/internal/fileops"
 	"github.com/RinoPaw/Reinor/internal/oauthlocal"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/task"
@@ -277,6 +278,8 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 	maxTimeout := 20 * time.Second
 	if request.Type == "execute_task" {
 		maxTimeout = time.Hour
+	} else if request.Type == fileops.Fetch {
+		maxTimeout = fileops.FetchTimeout + 5*time.Second
 	} else if file {
 		maxTimeout = 30 * time.Second
 	}
@@ -287,8 +290,19 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 	a := h.agents[deviceID]
 	var capStatus capability.Status
 	var hasCap bool
-	if a != nil && request.Type == "capture_screen" {
-		capStatus, hasCap = capability.Find(a.capabilities, capability.DesktopCapture)
+	required := ""
+	switch request.Type {
+	case fileops.Batch:
+		required = capability.FileBatch
+	case fileops.Fetch:
+		required = capability.FileFetch
+	}
+	if a != nil {
+		if required != "" {
+			capStatus, hasCap = capability.Find(a.capabilities, required)
+		} else if request.Type == "capture_screen" {
+			capStatus, hasCap = capability.Find(a.capabilities, capability.DesktopCapture)
+		}
 	}
 	h.mu.Unlock()
 	if a == nil {
@@ -310,7 +324,14 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 		}
 		return wire.Envelope{}, &capabilityDispatchError{Code: code, Message: "desktop capture unavailable on device"}
 	}
-	if file && !a.fileTransfer {
+	if required != "" {
+		if a.temporaryID != "" {
+			return wire.Envelope{}, errors.New("permanent device required")
+		}
+		if !hasCap || !capStatus.Supported || !capStatus.Available {
+			return wire.Envelope{}, fmt.Errorf("%s unavailable; update the Agent", required)
+		}
+	} else if file && !a.fileTransfer {
 		return wire.Envelope{}, errors.New("agent has no file-v1 capability; update the agent first")
 	}
 	id := request.TaskID
@@ -396,7 +417,7 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 		detached = true
 		go func() {
 			defer cleanup()
-			if !cancelSent && (request.Type == "execute" || request.Type == "execute_task" || request.Type == "ui_request") {
+			if !cancelSent && (request.Type == "execute" || request.Type == "execute_task" || request.Type == "ui_request" || required != "") {
 				if err := a.cancelCommand(id); err != nil {
 					log.Printf("cancel delivery failed device=%s task=%s: %v", deviceID, id, err)
 				}

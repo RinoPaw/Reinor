@@ -103,7 +103,24 @@ func TestWin7AgentRoundTrip(t *testing.T) {
 	if err != nil || f.Size != 6 {
 		t.Fatalf("file probe: %d %v", f.Size, err)
 	}
-	reply, err := h.execute(ctx, id, "Write-Output concurrent", 15*time.Second)
+	note := filepath.Join(dir, "说明.md")
+	bin := filepath.Join(dir, "sample.bin")
+	got := h.writeBatch(ctx, writeBatchArgs{DeviceID: id, Files: []inlineFile{
+		{Path: note, Content: "# 文档\n"},
+		{Path: bin, Encoding: "base64", Content: "AP8B"},
+	}})
+	if got.IsError {
+		t.Fatalf("batch: %+v", got.Content)
+	}
+	for name, expected := range map[string]string{note: "# 文档\n", bin: "\x00\xff\x01"} {
+		if data, err := os.ReadFile(name); err != nil || string(data) != expected {
+			t.Fatalf("batch output %q: %q %v", name, data, err)
+		}
+	}
+	// Exercise both the 64 KiB wire payload and the long PowerShell input path.
+	suffix := "\nWrite-Output concurrent"
+	command := "#" + strings.Repeat("x", 65535-len(suffix)) + suffix
+	reply, err := h.execute(ctx, id, command, 15*time.Second)
 	if err != nil || reply.Error != "" || strings.TrimSpace(string(reply.Stdout)) != "concurrent" {
 		t.Fatalf("command: %+v %v", reply, err)
 	}

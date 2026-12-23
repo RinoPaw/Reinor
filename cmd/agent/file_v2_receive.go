@@ -59,28 +59,49 @@ func receiveFileV2WithClient(ctx context.Context, gateway string, f wire.Envelop
 	if resp.StatusCode != http.StatusOK || resp.ContentLength != int64(f.Size) || resp.Header.Get("Content-Type") != "application/octet-stream" {
 		return errors.New("invalid binary source response")
 	}
+	_, _, err = saveIncoming(ctx, path, resp.Body, int64(f.Size), int64(f.Size), f.SHA256)
+	return err
+}
+
+// saveIncoming stages in the destination directory. A negative size
+// permits a bounded stream without Content-Length. Never publish a partial
+// download, a mismatched digest or a replacement for an existing file.
+func saveIncoming(ctx context.Context, path string, src io.Reader, limit, size int64, want string) (int64, string, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, "", err
+	}
+	if size > limit {
+		return 0, "", errors.New("file exceeds size limit")
+	}
 	temp, err := os.CreateTemp(filepath.Dir(path), ".reinor-transfer-")
 	if err != nil {
-		return err
+		return 0, "", err
 	}
-	defer temp.Close()
 	defer os.Remove(temp.Name())
+	defer temp.Close()
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(temp, hash), io.LimitReader(resp.Body, int64(f.Size)+1))
-	if err != nil || n != int64(f.Size) || hex.EncodeToString(hash.Sum(nil)) != f.SHA256 {
-		return errors.New("binary verification failed")
+	n, err := io.Copy(io.MultiWriter(temp, hash), io.LimitReader(src, limit+1))
+	if err != nil {
+		return 0, "", errors.New("file transfer interrupted")
+	}
+	if n > limit {
+		return 0, "", errors.New("file exceeds size limit")
+	}
+	actual := hex.EncodeToString(hash.Sum(nil))
+	if (size >= 0 && n != size) || (want != "" && !strings.EqualFold(want, actual)) {
+		return 0, "", errors.New("binary verification failed")
 	}
 	if err = temp.Sync(); err != nil {
-		return err
+		return 0, "", err
 	}
 	if err = temp.Close(); err != nil {
-		return err
+		return 0, "", err
 	}
 	if err = ctx.Err(); err != nil {
-		return err
+		return 0, "", err
 	}
 	if err = publishNoReplace(temp.Name(), path); err != nil {
-		return errors.New("atomic no-overwrite publication failed")
+		return 0, "", errors.New("atomic no-overwrite publication failed")
 	}
-	return nil
+	return n, actual, nil
 }

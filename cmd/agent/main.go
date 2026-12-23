@@ -20,6 +20,7 @@ import (
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/desktop"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
+	"github.com/RinoPaw/Reinor/internal/fileops"
 	"github.com/RinoPaw/Reinor/internal/ui"
 	"github.com/RinoPaw/Reinor/internal/wire"
 	"github.com/coder/websocket"
@@ -199,6 +200,10 @@ func agentFeatures(ctx context.Context, bridge *ui.Bridge, permanent bool) ([]by
 	statuses := []capability.Status{desktop.Capability(), {ID: capability.FileV2, Supported: true, Available: true}, {ID: capability.AsyncTask, Supported: true, Available: true}}
 	if permanent {
 		statuses = append(statuses, capability.Status{ID: capability.Receipt, Supported: true, Available: true})
+		statuses = append(statuses,
+			capability.Status{ID: capability.FileBatch, Supported: true, Available: true},
+			capability.Status{ID: capability.FileFetch, Supported: true, Available: true},
+		)
 		statuses = append(statuses, bridge.Features(ctx)...)
 	}
 	return capability.Encode(statuses)
@@ -407,7 +412,7 @@ func session(parent context.Context, url, id, token string) error {
 		}
 		execCtx := connection
 		var finish func()
-		if f.Type == "execute" || f.Type == "execute_task" || f.Type == "ui_request" {
+		if f.Type == "execute" || f.Type == "execute_task" || f.Type == "ui_request" || f.Type == fileops.Batch || f.Type == fileops.Fetch {
 			var ok bool
 			execCtx, finish, ok = running.start(connection, f.TaskID)
 			if !ok {
@@ -434,6 +439,9 @@ func session(parent context.Context, url, id, token string) error {
 				if finish != nil {
 					finish()
 				}
+			case fileops.Batch, fileops.Fetch:
+				reply = deliverFiles(execCtx, f, permanent)
+				finish()
 			case "execute", "execute_task":
 				reply = executeWithProgress(execCtx, f, send)
 				if permanent && f.Type == "execute_task" && f.Feature == "receipt-v1" {

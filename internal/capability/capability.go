@@ -13,6 +13,8 @@ const (
 	UI             = "ui.v2"
 	Receipt        = "task.receipt.v1"
 	FileV2         = "file.stream.v2"
+	FileBatch      = "file.batch.v1"
+	FileFetch      = "file.fetch.v1"
 	AsyncTask      = "task.async.v1"
 
 	NoDesktopSession = "NO_DESKTOP_SESSION"

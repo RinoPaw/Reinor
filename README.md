@@ -15,6 +15,7 @@ Reinor is a standalone **Model Context Protocol (MCP)** application for managing
 - Windows and Linux Agent command execution and their authenticated Gateway connections.
 - [Android UI](docs/android-agent.md) on permanent Android Shell enrollments with automatic permission checks, native screenshots, foreground controls and event-driven waits. Use device.health for session diagnostics.
 - Owner-authorized Windows desktop screenshot capture with Agent-advertised capability discovery; headless devices report explicit unavailability (see [desktop capture documentation](docs/desktop-capture.md)).
+- [Direct file creation](docs/file-delivery.md) for generated text and binary files. Use `file.write_batch` for up to 32 files in one call and `file.fetch` for a public HTTPS download directly on a permanent device.
 - Experimental owner-authorized binary file transfer (see [native file transfer](docs/native-file-transfer.md)).
 - MCP OAuth integration and app-specific tests.
 

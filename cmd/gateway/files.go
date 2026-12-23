@@ -68,6 +68,7 @@ func (h *hub) fileRequest(ctx context.Context, deviceID string, frame wire.Envel
 }
 
 func registerFileTools(m *mcp.Server, h *hub, reg *operation.Registry) {
+	registerDeliveryTools(m, h, reg)
 	operation.Register(reg, m, operation.Spec{Name: "file.begin_upload", Effect: operation.Action, Version: "1", Requires: []string{"online", "file-v1"}}, &mcp.Tool{Name: "begin_upload", Description: "Begin an owner-authorized binary upload to a device. No overwrite. Returns a transfer ID; use upload_chunk then finish_upload."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, args fileStartArgs) (*mcp.CallToolResult, any, error) {
 			id, err := newRequestID()
