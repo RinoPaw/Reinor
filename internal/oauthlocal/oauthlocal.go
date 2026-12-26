@@ -16,6 +16,7 @@ import (
  "net/url"
  "os"
  "path/filepath"
+ "regexp"
  "strings"
  "sync"
  "time"
@@ -51,6 +52,9 @@ type CompletedAuthorization struct {
 }
 type Server struct {
  mu sync.Mutex
+ origin string
+ resource string
+ metadata string
  owner []byte
  signing []byte
  file string
@@ -60,10 +64,33 @@ type Server struct {
  completed map[string]CompletedAuthorization
 }
 func New(ownerToken,filename string)(*Server,error){
+ return NewForOrigin(ownerToken,filename,Origin)
+}
+
+// ValidateOrigin accepts only explicit HTTPS DNS origins; no path, query,
+// credentials, fragment, wildcard, nonstandard port or request-derived host.
+func ValidateOrigin(origin string) error {
+ u,err:=url.Parse(origin)
+ if err!=nil||u.Scheme!="https"||u.Host==""||u.Host!=u.Hostname()||u.User!=nil||u.Path!=""||u.RawPath!=""||u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.Opaque!=""||origin!=u.String()||len(u.Host)>253||net.ParseIP(u.Host)!=nil {
+  return errors.New("OAuth origin must be a canonical HTTPS DNS origin")
+ }
+ labels:=strings.Split(u.Host,".")
+ if len(labels)<2{return errors.New("OAuth origin must be a DNS hostname")}
+ labelRE:=regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+ for _,label:=range labels{if !labelRE.MatchString(label){return errors.New("OAuth origin contains an invalid DNS label")}}
+ return nil
+}
+
+// NewForOrigin binds one OAuth instance to one configured origin and its own
+// registry. Distinct entry points never share codes, client IDs or audiences.
+func NewForOrigin(ownerToken,filename,origin string)(*Server,error){
+ if err:=ValidateOrigin(origin);err!=nil{return nil,err}
  if len(ownerToken)<32{return nil,errors.New("owner token too short")}
  if filename==""{return nil,errors.New("OAuth client storage path required")}
- derived:=sha256.Sum256([]byte("rinomesh/oauth-signing/v1:"+ownerToken))
- s:=&Server{owner:[]byte(ownerToken),signing:derived[:],file:filename,clients:map[string]Client{},codes:map[string]Code{},authorizations:map[string]Authorization{},completed:map[string]CompletedAuthorization{}}
+ domain:="rinomesh/oauth-signing/v1:"
+ if origin!=Origin{domain="reinor/oauth-signing/by-origin/v1:"+origin+":"}
+ derived:=sha256.Sum256([]byte(domain+ownerToken))
+ s:=&Server{origin:origin,resource:origin+"/mcp",metadata:origin+"/.well-known/oauth-protected-resource/mcp",owner:[]byte(ownerToken),signing:derived[:],file:filename,clients:map[string]Client{},codes:map[string]Code{},authorizations:map[string]Authorization{},completed:map[string]CompletedAuthorization{}}
  buf,err:=os.ReadFile(filename)
  if errors.Is(err,os.ErrNotExist){return s,nil}
  if err!=nil{return nil,err}
@@ -113,12 +140,12 @@ func validCallback(raw string) bool {
 }
 func (s *Server)ResourceMetadata(w http.ResponseWriter,r *http.Request){
  if r.Method!=http.MethodGet{oauthError(w,405,"invalid_request");return}
- jsonReply(w,200,map[string]any{"resource":Resource,"authorization_servers":[]string{Origin},"scopes_supported":[]string{Scope},"bearer_methods_supported":[]string{"header"}})
+ jsonReply(w,200,map[string]any{"resource":s.resource,"authorization_servers":[]string{s.origin},"scopes_supported":[]string{Scope},"bearer_methods_supported":[]string{"header"}})
 }
 func (s *Server)ServerMetadata(w http.ResponseWriter,r *http.Request){
  if r.Method!=http.MethodGet{oauthError(w,405,"invalid_request");return}
  jsonReply(w,200,map[string]any{
-  "issuer":Origin,"authorization_response_iss_parameter_supported":true,"authorization_endpoint":Origin+"/authorize","token_endpoint":Origin+"/token","registration_endpoint":Origin+"/register",
+  "issuer":s.origin,"authorization_response_iss_parameter_supported":true,"authorization_endpoint":s.origin+"/authorize","token_endpoint":s.origin+"/token","registration_endpoint":s.origin+"/register",
   "response_types_supported":[]string{"code"},"grant_types_supported":[]string{"authorization_code","refresh_token"},
   "code_challenge_methods_supported":[]string{"S256"},"token_endpoint_auth_methods_supported":[]string{authBasic,authPost,authNone},
   "scopes_supported":[]string{Scope},
@@ -149,7 +176,7 @@ func (s *Server)Authorize(w http.ResponseWriter,r *http.Request){
   id:=params.Get("client_id")
   redirect:=params.Get("redirect_uri")
   challenge:=params.Get("code_challenge")
-  if params.Get("response_type")!="code"||params.Get("code_challenge_method")!="S256"||!validChallenge(challenge)||params.Get("resource")!=""&&params.Get("resource")!=Resource {
+  if params.Get("response_type")!="code"||params.Get("code_challenge_method")!="S256"||!validChallenge(challenge)||params.Get("resource")!=""&&params.Get("resource")!=s.resource {
    http.Error(w,"Invalid OAuth authorization request",400);return
   }
   scope:=params.Get("scope")
@@ -202,7 +229,7 @@ func (s *Server)Authorize(w http.ResponseWriter,r *http.Request){
   callback,_:=url.Parse(authorization.Redirect)
   params:=callback.Query()
   params.Set("code",code)
-  params.Set("iss",Origin)
+  params.Set("iss",s.origin)
   if authorization.State!=""{params.Set("state",authorization.State)}
   callback.RawQuery=params.Encode()
   location:=callback.String()
@@ -217,7 +244,7 @@ func (s *Server)Authorize(w http.ResponseWriter,r *http.Request){
 }
 func (s *Server) issue(clientID,kind string,ttl time.Duration)(string,error){
  header:=base64.RawURLEncoding.EncodeToString([]byte(`{"typ":"JWT","alg":"HS256"}`))
- payload,err:=json.Marshal(map[string]any{"iss":Origin,"aud":Resource,"sub":"owner","client_id":clientID,"scope":Scope,"kind":kind,"iat":time.Now().Unix(),"exp":time.Now().Add(ttl).Unix()})
+ payload,err:=json.Marshal(map[string]any{"iss":s.origin,"aud":s.resource,"sub":"owner","client_id":clientID,"scope":Scope,"kind":kind,"iat":time.Now().Unix(),"exp":time.Now().Add(ttl).Unix()})
  if err!=nil{return "",err}
  prefix:=header+"."+base64.RawURLEncoding.EncodeToString(payload)
  mac:=hmac.New(sha256.New,s.signing);_,_=mac.Write([]byte(prefix))
@@ -242,7 +269,7 @@ func(s *Server)verify(raw,kind string)(string,error){
   Exp int64 `json:"exp"`
  }
  if err:=json.Unmarshal(body,&v);err!=nil{return "",err}
- if v.Iss!=Origin||v.Aud!=Resource||v.Scope!=Scope||v.Kind!=kind{return "",errClaims}
+ if v.Iss!=s.origin||v.Aud!=s.resource||v.Scope!=Scope||v.Kind!=kind{return "",errClaims}
  if time.Now().Unix()>=v.Exp{return "",errExpired}
  s.mu.Lock();_,ok:=s.clients[v.ClientID];s.mu.Unlock()
  if !ok{return "",errClient}
@@ -259,7 +286,7 @@ func(s *Server)Token(w http.ResponseWriter,r *http.Request){
   oauthError(w,401,"invalid_client");return
  }
  resource:=r.PostForm.Get("resource")
- if resource!=""&&resource!=Resource{oauthError(w,400,"invalid_target");return}
+ if resource!=""&&resource!=s.resource{oauthError(w,400,"invalid_target");return}
  switch r.PostForm.Get("grant_type"){
  case "authorization_code":
   code:=r.PostForm.Get("code")

@@ -724,6 +724,14 @@ func main() {
 		listen = "127.0.0.1:18889"
 	}
 	server := &http.Server{Addr: listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
-	log.Printf("reinor gateway listening %s", listen)
-	log.Fatal(server.ListenAndServe())
+	entries, err := parseAlternateEntries(os.Getenv("REINOR_MCP_ALT_ENTRIES"), listen)
+	if err != nil {
+		log.Fatalf("invalid alternate MCP entries: %v", err)
+	}
+	alternates, err := alternateMCPServers(entries, controlToken, filepath.Dir(joinDB), m, mux, os.Getenv("REINOR_PUBLIC_ORIGIN") != "")
+	if err != nil {
+		log.Fatalf("initialize alternate MCP entries: %v", err)
+	}
+	log.Printf("reinor gateway listening %s; alternate MCP listeners=%d", listen, len(alternates))
+	log.Fatal(serveMCPListeners(append([]*http.Server{server}, alternates...)))
 }

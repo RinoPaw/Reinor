@@ -14,8 +14,14 @@ import(
  "testing"
 )
 func TestOAuthFromRegistrationThroughRefresh(t *testing.T){
+ for _,origin:=range []string{Origin,"https://backup.example.com"}{
+  t.Run(origin,func(t *testing.T){testOAuthOrigin(t,origin)})
+ }
+}
+func testOAuthOrigin(t *testing.T,origin string){
+ resource:=origin+"/mcp"
  owner:="my-gateway-owner-token-with-64-character-random-value-demo"
- s,err:=New(owner,filepath.Join(t.TempDir(),"oauth-clients.json"));if err!=nil{t.Fatal(err)}
+ s,err:=NewForOrigin(owner,filepath.Join(t.TempDir(),"oauth-clients.json"),origin);if err!=nil{t.Fatal(err)}
  mux:=http.NewServeMux();s.InstallRoutes(mux)
  server:=httptest.NewServer(mux);defer server.Close()
  client:=server.Client()
@@ -29,9 +35,9 @@ func TestOAuthFromRegistrationThroughRefresh(t *testing.T){
   var body map[string]any;if err:=json.Unmarshal(data,&body);err!=nil{t.Fatal(err)}
   return body
  }
- if got:=get("/.well-known/oauth-protected-resource/mcp")["resource"];got!=Resource{t.Fatalf("wrong resource %v",got)}
+ if got:=get("/.well-known/oauth-protected-resource/mcp")["resource"];got!=resource{t.Fatalf("wrong resource %v",got)}
  meta:=get("/.well-known/oauth-authorization-server")
- if meta["code_challenge_methods_supported"]==nil||meta["registration_endpoint"]!=Origin+"/register"||meta["authorization_response_iss_parameter_supported"]!=true{t.Fatal("incomplete metadata")}
+ if meta["code_challenge_methods_supported"]==nil||meta["registration_endpoint"]!=origin+"/register"||meta["authorization_response_iss_parameter_supported"]!=true{t.Fatal("incomplete metadata")}
  callback:="https://chatgpt.com/connector_platform_oauth_redirect"
  registered:=map[string]any{"redirect_uris":[]string{callback},"token_endpoint_auth_method":"none","client_name":"ChatGPT"}
  registerJSON,_:=json.Marshal(registered)
@@ -40,11 +46,11 @@ func TestOAuthFromRegistrationThroughRefresh(t *testing.T){
  if err:=json.NewDecoder(res.Body).Decode(&clientInfo);err!=nil{t.Fatal(err)};res.Body.Close()
  if res.StatusCode!=201{t.Fatalf("register: %d %+v",res.StatusCode,clientInfo)}
  id:=clientInfo["client_id"].(string)
- restored,err:=New(owner,s.file);if err!=nil{t.Fatal(err)}
+ restored,err:=NewForOrigin(owner,s.file,origin);if err!=nil{t.Fatal(err)}
  if _,ok:=restored.clients[id];!ok{t.Fatal("client registration not persisted")}
  verifier:=strings.Repeat("v",43)
  hash:=sha256.Sum256([]byte(verifier))
- q:=url.Values{"client_id":{id},"redirect_uri":{callback},"response_type":{"code"},"code_challenge":{base64.RawURLEncoding.EncodeToString(hash[:])},"code_challenge_method":{"S256"},"state":{"my-state"},"resource":{Resource},"scope":{Scope}}
+ q:=url.Values{"client_id":{id},"redirect_uri":{callback},"response_type":{"code"},"code_challenge":{base64.RawURLEncoding.EncodeToString(hash[:])},"code_challenge_method":{"S256"},"state":{"my-state"},"resource":{resource},"scope":{Scope}}
  req,err:=client.Get(server.URL+"/authorize?"+q.Encode());if err!=nil{t.Fatal(err)}
  page,_:=io.ReadAll(req.Body);req.Body.Close()
  if req.StatusCode!=200{t.Fatalf("authorize GET: %d",req.StatusCode)}
@@ -66,7 +72,7 @@ func TestOAuthFromRegistrationThroughRefresh(t *testing.T){
  }
  redirectURL:=extractLink(content)
  location,err:=url.Parse(redirectURL);if err!=nil{t.Fatal(err)}
- if location.Scheme!="https"||location.Host!="chatgpt.com"||location.Query().Get("state")!="my-state"||location.Query().Get("iss")!=Origin{t.Fatalf("bad redirect %s",location)}
+ if location.Scheme!="https"||location.Host!="chatgpt.com"||location.Query().Get("state")!="my-state"||location.Query().Get("iss")!=origin{t.Fatalf("bad redirect %s",location)}
  res,err=client.PostForm(server.URL+"/authorize",login);if err!=nil{t.Fatal(err)}
  secondContent,_:=io.ReadAll(res.Body);res.Body.Close()
  if res.StatusCode!=200||extractLink(secondContent)!=redirectURL{t.Fatal("repeat successful authorization lost its callback URL")}
@@ -75,7 +81,7 @@ func TestOAuthFromRegistrationThroughRefresh(t *testing.T){
  res.Body.Close()
  if res.StatusCode!=401{t.Fatal("completed authorization bypassed owner credential")}
  code:=location.Query().Get("code")
- body:=url.Values{"grant_type":{"authorization_code"},"code":{code},"client_id":{id},"redirect_uri":{callback},"code_verifier":{verifier},"resource":{Resource}}
+ body:=url.Values{"grant_type":{"authorization_code"},"code":{code},"client_id":{id},"redirect_uri":{callback},"code_verifier":{verifier},"resource":{resource}}
  response,err:=client.PostForm(server.URL+"/token",body);if err!=nil{t.Fatal(err)}
  var issued map[string]any
  if err:=json.NewDecoder(response.Body).Decode(&issued);err!=nil{t.Fatal(err)}
@@ -87,7 +93,7 @@ func TestOAuthFromRegistrationThroughRefresh(t *testing.T){
  response,err=client.PostForm(server.URL+"/token",body);if err!=nil{t.Fatal(err)}
  response.Body.Close()
  if response.StatusCode!=400{t.Fatal("authorization code replay accepted")}
- refresh:=url.Values{"grant_type":{"refresh_token"},"client_id":{id},"refresh_token":{issued["refresh_token"].(string)},"resource":{Resource}}
+ refresh:=url.Values{"grant_type":{"refresh_token"},"client_id":{id},"refresh_token":{issued["refresh_token"].(string)},"resource":{resource}}
  response,err=client.PostForm(server.URL+"/token",refresh);if err!=nil{t.Fatal(err)}
  var refreshed map[string]any
  _=json.NewDecoder(response.Body).Decode(&refreshed);response.Body.Close()

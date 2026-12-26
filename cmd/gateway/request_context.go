@@ -8,13 +8,19 @@ import (
 )
 
 type httpRequestKey struct{}
+type mcpOriginKey struct{}
 
 // The SDK detaches RPC contexts from HTTP cancellation. Each stateless
 // session belongs to one HTTP request. Preserve its lifetime across detach.
 func newMCPHandler(m *mcp.Server) http.Handler {
+	return newMCPHandlerForOrigin(m, "")
+}
+
+func newMCPHandlerForOrigin(m *mcp.Server, origin string) http.Handler {
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return m }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), httpRequestKey{}, r.Context())
+		ctx = context.WithValue(ctx, mcpOriginKey{}, origin)
 		handler.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

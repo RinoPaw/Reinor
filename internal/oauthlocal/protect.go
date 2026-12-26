@@ -33,7 +33,7 @@ func (s *Server) rejection(h http.Header) string {
 	if value == "" {
 		return "empty"
 	}
-	if subtle.ConstantTimeCompare([]byte(value), s.owner) == 1 {
+	if s.origin == Origin && subtle.ConstantTimeCompare([]byte(value), s.owner) == 1 {
 		return ""
 	}
 	_, err := s.verify(value, "access")
@@ -63,7 +63,7 @@ func (s *Server) Protect(next http.Handler) http.Handler {
 			client = ua
 		}
 		log.Printf("mcp status=401 client=%s reason=%s", client, reason)
-		challenge := `Bearer resource_metadata="` + Metadata + `", scope="` + Scope + `"`
+		challenge := `Bearer resource_metadata="` + s.metadata + `", scope="` + Scope + `"`
 		message := "OAuth authorization required"
 		if reason != "missing" && reason != "scheme" {
 			challenge += `, error="invalid_token"`
