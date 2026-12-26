@@ -674,14 +674,9 @@ func main() {
 	agentToken := loadSecret("REINOR_AGENT_TOKEN_FILE")
 	controlToken := loadSecret("REINOR_CONTROL_TOKEN_FILE")
 	h := newHub()
-	// MCP Events are advertised through the SEP-3415 Beta extension key.
-	// The go-sdk v1.8.0 ServerCapabilities type cannot emit a top-level
-	// "capabilities.events" field; whether ChatGPT discovers events from
-	// the extension key is unverified. See docs/openai-tunnel-events.md.
 	m := mcp.NewServer(&mcp.Implementation{Name: "reinor", Version: "0.1.0"}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{
-			Logging:    &mcp.LoggingCapabilities{},
-			Extensions: map[string]any{"io.modelcontextprotocol/events": map[string]any{}},
+			Logging: &mcp.LoggingCapabilities{},
 		},
 	})
 	mode := os.Getenv("REINOR_MCP_MODE")
@@ -759,6 +754,7 @@ func main() {
 	}
 	h.onEvent = func(ev events.Event) { eventsDispatcher.Publish(context.Background(), ev) }
 	registerEventMethods(m, eventsDispatcher)
+	registerEventOperations(m, reg, eventsDispatcher)
 	handler := newMCPHandler(m)
 	joins, err := newJoinStore(joinDB)
 	if err != nil {
@@ -768,6 +764,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("open local OAuth: %v", err)
 	}
+	issuers := oauthlocal.Authorities{origin: login}
+	eventsDispatcher.Authorized = issuers.Active
 	registerJoinTools(m, joins, h, reg)
 	registerFileTools(m, h, reg)
 	tasks, err := task.Open(joinDB + ".tasks")
@@ -802,22 +800,23 @@ func main() {
 	if err != nil {
 		log.Fatalf("invalid alternate MCP entries: %v", err)
 	}
-	alternates, err := alternateMCPServers(entries, controlToken, filepath.Dir(joinDB), m, mux, public != "")
+	alternates, err := alternateMCPServers(entries, controlToken, filepath.Dir(joinDB), m, mux, public != "", issuers)
 	if err != nil {
 		log.Fatalf("initialize alternate MCP entries: %v", err)
 	}
 	servers := append([]*http.Server{server}, alternates...)
 	tunnel, err := parseTunnelEntry(os.Getenv("REINOR_OPENAI_TUNNEL"), listen, entries, origin)
 	if err != nil {
-		log.Fatalf("invalid OpenAI tunnel entry: %v", err)
+		log.Printf("OpenAI tunnel disabled: %v", err)
 	}
 	if tunnel != nil {
-		tunnelServer, err := tunnelMCPServer(*tunnel, controlToken, filepath.Dir(joinDB), m, mux, public != "")
+		tunnelServer, err := tunnelMCPServer(*tunnel, controlToken, filepath.Dir(joinDB), m, mux, public != "", issuers)
 		if err != nil {
-			log.Fatalf("initialize OpenAI tunnel entry: %v", err)
+			log.Printf("OpenAI tunnel unavailable: %v", err)
+		} else {
+			servers = append(servers, tunnelServer)
+			log.Printf("reinor gateway listening %s; alternate MCP listeners=%d; openai tunnel listener=%s", listen, len(alternates), tunnel.Listen)
 		}
-		servers = append(servers, tunnelServer)
-		log.Printf("reinor gateway listening %s; alternate MCP listeners=%d; openai tunnel listener=%s", listen, len(alternates), tunnel.Listen)
 	} else {
 		log.Printf("reinor gateway listening %s; alternate MCP listeners=%d", listen, len(alternates))
 	}

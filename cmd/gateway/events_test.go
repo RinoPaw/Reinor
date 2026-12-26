@@ -13,15 +13,28 @@ import (
 
 	"github.com/RinoPaw/Reinor/internal/dispatch"
 	"github.com/RinoPaw/Reinor/internal/events"
+	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func postRPC(t *testing.T, endpoint, method string, params any) map[string]any {
 	t.Helper()
+	return postVersionedRPC(t, endpoint, method, params, method == "server/discover")
+}
+func postVersionedRPC(t *testing.T, endpoint, method string, params any, modern bool) map[string]any {
+	t.Helper()
+	obj, _ := params.(map[string]any)
+	if modern {
+		obj["_meta"] = mcp.Meta{mcp.MetaKeyProtocolVersion: "2026-07-28", mcp.MetaKeyClientInfo: map[string]any{"name": "test", "version": "1"}, mcp.MetaKeyClientCapabilities: map[string]any{}}
+	}
 	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	req, _ := http.NewRequest("POST", endpoint, bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json,text/event-stream")
+	if modern {
+		req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
+		req.Header.Set("Mcp-Method", method)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -39,24 +52,7 @@ func postRPC(t *testing.T, endpoint, method string, params any) map[string]any {
 
 func eventsTestServer(t *testing.T) (*httptest.Server, *events.Dispatcher, *callbackRecorder) {
 	t.Helper()
-	rec := &callbackRecorder{}
-	rec.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body bytes.Buffer
-		_, _ = body.ReadFrom(r.Body)
-		rec.mu.Lock()
-		rec.bodies = append(rec.bodies, body.Bytes())
-		rec.mu.Unlock()
-		var parsed struct {
-			Type      string `json:"type"`
-			Challenge string `json:"challenge"`
-		}
-		if json.Unmarshal(body.Bytes(), &parsed) == nil && parsed.Type == "verification" {
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"challenge":%q}`, parsed.Challenge)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
+	rec := startCallback(t)
 	store, err := events.Open(t.TempDir() + "/events.json")
 	if err != nil {
 		t.Fatal(err)
@@ -65,16 +61,18 @@ func eventsTestServer(t *testing.T) (*httptest.Server, *events.Dispatcher, *call
 	d.AllowPrivateCallbacks = true
 	m := mcp.NewServer(&mcp.Implementation{Name: "test-events", Version: "1"}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{
-			Logging:    &mcp.LoggingCapabilities{},
-			Extensions: map[string]any{"io.modelcontextprotocol/events": map[string]any{}},
+			Logging: &mcp.LoggingCapabilities{},
 		},
 	})
 	registerEventMethods(m, d)
+	reg := operation.New(false, nil)
+	registerEventOperations(m, reg, d)
+	reg.Install(m)
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", newMCPHandler(m))
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	t.Cleanup(rec.server.Close)
+
 	return server, d, rec
 }
 
@@ -107,26 +105,22 @@ func testSecretValue() string {
 	return "whsec_" + base64.StdEncoding.EncodeToString(raw)
 }
 
-func TestEventsInitializeAdvertisesExtension(t *testing.T) {
+func TestEventsCapabilities(t *testing.T) {
 	server, _, _ := eventsTestServer(t)
-	out := postRPC(t, server.URL+"/mcp", "initialize", map[string]any{
-		"protocolVersion": "2026-07-28",
-		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "test", "version": "1"},
-	})
-	result, ok := out["result"].(map[string]any)
-	if !ok {
-		t.Fatalf("initialize failed: %v", out)
-	}
-	caps, _ := result["capabilities"].(map[string]any)
-	ext, _ := caps["extensions"].(map[string]any)
-	if _, ok := ext["io.modelcontextprotocol/events"]; !ok {
-		t.Fatalf("events extension not advertised: %v", caps)
-	}
-	// The SDK cannot emit a top-level capabilities.events field; the
-	// extension key is the only advertisement available.
-	if _, ok := caps["events"]; ok {
-		t.Fatalf("unexpected top-level events capability: %v", caps)
+	for _, method := range []string{"initialize", "server/discover"} {
+		params := map[string]any{}
+		if method == "initialize" {
+			params = map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "test", "version": "1"}}
+		}
+		out := postRPC(t, server.URL+"/mcp", method, params)
+		res, _ := out["result"].(map[string]any)
+		caps, _ := res["capabilities"].(map[string]any)
+		if _, ok := caps["events"].(map[string]any); !ok || caps["logging"] == nil {
+			t.Fatalf("%s: missing capabilities: %v", method, out)
+		}
+		if (method == "initialize" && res["serverInfo"] == nil) || (method == "server/discover" && (res["supportedVersions"] == nil || res["resultType"] != "complete")) {
+			t.Fatalf("%s: missing server fields: %v", method, out)
+		}
 	}
 }
 
@@ -179,7 +173,7 @@ func TestEventsListAndSubscribeRoundTrip(t *testing.T) {
 	unsub := postRPC(t, endpoint, "events/unsubscribe", map[string]any{
 		"name":      "device.online",
 		"arguments": map[string]any{"device_id": "pc-1"},
-		"delivery":  map[string]any{"url": rec.server.URL + "/hook"},
+		"delivery":  map[string]any{"mode": "webhook", "url": rec.server.URL + "/hook"},
 	})
 	if _, ok := unsub["result"].(map[string]any); !ok {
 		t.Fatalf("unsubscribe failed: %v", unsub)
@@ -190,7 +184,7 @@ func TestEventsListAndSubscribeRoundTrip(t *testing.T) {
 	if out := postRPC(t, endpoint, "events/unsubscribe", map[string]any{
 		"name":      "device.online",
 		"arguments": map[string]any{"device_id": "pc-1"},
-		"delivery":  map[string]any{"url": rec.server.URL + "/hook"},
+		"delivery":  map[string]any{"mode": "webhook", "url": rec.server.URL + "/hook"},
 	}); out["error"] != nil {
 		t.Fatalf("second unsubscribe must be idempotent: %v", out)
 	}
@@ -236,7 +230,10 @@ func TestHubPublishesDeviceOnlineOffline(t *testing.T) {
 	for rec.count() < 4 && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
 	}
-	if rec.count() < 4 {
+	for len(d.Deliveries()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if rec.count() < 4 || len(d.Deliveries()) < 2 {
 		t.Fatalf("device.offline was not delivered: %d callback hits", rec.count())
 	}
 	var offline map[string]any
@@ -270,5 +267,40 @@ func TestParseTunnelEntry(t *testing.T) {
 	alts := []alternateEntry{{Origin: "https://alt.example.com", Listen: "127.0.0.1:18890"}}
 	if _, err := parseTunnelEntry(`{"origin":"https://alt.example.com","listen":"127.0.0.1:18891"}`, "127.0.0.1:18889", alts, "https://mcp.example.com"); err == nil {
 		t.Fatal("tunnel entry duplicating an alternate origin accepted")
+	}
+}
+
+func startCallback(t *testing.T) *callbackRecorder {
+	t.Helper()
+
+	rec := &callbackRecorder{}
+	rec.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body bytes.Buffer
+		_, _ = body.ReadFrom(r.Body)
+		rec.mu.Lock()
+		rec.bodies = append(rec.bodies, body.Bytes())
+		rec.mu.Unlock()
+		var parsed struct {
+			Type      string `json:"type"`
+			Challenge string `json:"challenge"`
+		}
+		if json.Unmarshal(body.Bytes(), &parsed) == nil && parsed.Type == "verification" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"challenge":%q}`, parsed.Challenge)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(rec.server.Close)
+	return rec
+}
+
+func TestEventListModern(t *testing.T) {
+	server, _, _ := eventsTestServer(t)
+	reply := postVersionedRPC(t, server.URL+"/mcp", "events/list", map[string]any{}, true)
+	res, _ := reply["result"].(map[string]any)
+	definitions, _ := res["events"].([]any)
+	if len(definitions) != 7 || res["resultType"] != "complete" {
+		t.Fatalf("unexpected list: n=%d resultType=%v error=%v", len(definitions), res["resultType"], reply["error"])
 	}
 }

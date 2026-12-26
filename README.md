@@ -115,7 +115,7 @@ For optional independently authorized MCP ingress origins, see [MCP multi-entry 
 
 ## OpenAI Secure MCP Tunnel and MCP Events
 
-An optional loopback entry for OpenAI `tunnel-client` (`REINOR_OPENAI_TUNNEL`) and a webhook MCP Events adapter (`events/list`, `events/subscribe`, `events/unsubscribe`, 7 events) are documented in [OpenAI Tunnel and Events](docs/openai-tunnel-events.md). The Tunnel is an external process and needs no Reinor code change beyond the loopback listener; ChatGPT discovery of events from the SDK's extension capability key and Dot triggering are both unverified — see the doc before claiming either works.
+The optional OpenAI tunnel listener shares the same Gateway as the public endpoint. Both expose seven webhook events. Authorized producers can use `event.publish` to report experiment outcomes or collaboration updates and `event.deliveries` to check receipts. See [setup and end-to-end verification](docs/openai-tunnel-events.md) for OAuth, retries, limitations and the Dot test.
 
 The Agent executes PowerShell on Windows and `/bin/sh` on Linux, using the operating-system permissions of the Agent account. Reinor does not implement per-device privilege management; host sudo permissions remain controlled by the operating system. The MCP control surface must require authorization, restrict trusted clients, and never expose anonymous remote execution.
 

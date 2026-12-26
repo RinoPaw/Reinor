@@ -22,17 +22,19 @@ const MaxDeliveredKeys = 5000
 // persisted (needed to sign deliveries after a restart); the store file is
 // written 0600 and its value is never logged.
 type Subscription struct {
-	ID            string         `json:"id"`
-	Owner         string         `json:"owner"`
-	Name          string         `json:"name"`
-	Arguments     map[string]any `json:"arguments"`
-	CallbackURL   string         `json:"callback_url"`
-	Secret        []byte         `json:"secret_b64"`
-	SecretHash    string         `json:"secret_hash"`
-	CreatedAt     time.Time      `json:"created_at"`
-	RefreshBefore *time.Time     `json:"refresh_before,omitempty"`
-	VerifiedAt    time.Time      `json:"verified_at"`
-	VerifiedURL   string         `json:"verified_url"`
+	ID             string         `json:"id"`
+	Owner          string         `json:"owner"`
+	Name           string         `json:"name"`
+	Arguments      map[string]any `json:"arguments"`
+	CallbackURL    string         `json:"callback_url"`
+	Secret         []byte         `json:"secret_b64"`
+	PreviousSecret []byte         `json:"previous_secret_b64,omitempty"`
+	RotationUntil  time.Time      `json:"rotation_until,omitempty"`
+	SecretHash     string         `json:"secret_hash"`
+	CreatedAt      time.Time      `json:"created_at"`
+	RefreshBefore  *time.Time     `json:"refresh_before,omitempty"`
+	VerifiedAt     time.Time      `json:"verified_at"`
+	VerifiedURL    string         `json:"verified_url"`
 }
 
 // Expired reports whether the subscription must no longer receive events.
@@ -133,6 +135,9 @@ func bytesTrim(b []byte) []byte {
 func (s *Store) saveLocked() error {
 	subs := make([]Subscription, 0, len(s.subs))
 	for _, sub := range s.subs {
+		if len(sub.PreviousSecret) > 0 && !time.Now().Before(sub.RotationUntil) {
+			sub.PreviousSecret = nil
+		}
 		subs = append(subs, *sub)
 	}
 	sort.Slice(subs, func(i, j int) bool { return subs[i].ID < subs[j].ID })
@@ -145,20 +150,40 @@ func (s *Store) saveLocked() error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0600); err != nil {
+	file, err := os.CreateTemp(dir, ".reinor-events-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	defer os.Remove(file.Name())
+	if _, err = file.Write(raw); err == nil {
+		err = file.Sync()
+	}
+	closeErr := file.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(file.Name(), s.path)
 }
 
 // Upsert stores a subscription (create or refresh), persisting immediately.
 func (s *Store) Upsert(sub *Subscription) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	old := s.subs[sub.ID]
 	cp := *sub
 	s.subs[sub.ID] = &cp
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		if old == nil {
+			delete(s.subs, sub.ID)
+		} else {
+			s.subs[sub.ID] = old
+		}
+		return err
+	}
+	return nil
 }
 
 // Delete removes a subscription. Missing subscriptions are not an error:
@@ -166,8 +191,16 @@ func (s *Store) Upsert(sub *Subscription) error {
 func (s *Store) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	old := s.subs[id]
+	if old == nil {
+		return nil
+	}
 	delete(s.subs, id)
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.subs[id] = old
+		return err
+	}
+	return nil
 }
 
 // Get returns a copy of a subscription.
@@ -219,10 +252,7 @@ func (s *Store) WasDelivered(subID, eventID string) bool {
 	return s.delivered[deliveredKey(subID, eventID)]
 }
 
-// MarkDelivered records a successful delivery for dedup, persisting it.
-func (s *Store) MarkDelivered(subID, eventID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *Store) markDeliveredLocked(subID, eventID string) {
 	key := deliveredKey(subID, eventID)
 	if !s.delivered[key] {
 		s.delivered[key] = true
@@ -233,13 +263,15 @@ func (s *Store) MarkDelivered(subID, eventID string) error {
 			delete(s.delivered, old)
 		}
 	}
-	return s.saveLocked()
 }
 
 // RecordDelivery appends a delivery outcome, keeping history bounded.
 func (s *Store) RecordDelivery(rec DeliveryRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if rec.Status == DeliveryDelivered {
+		s.markDeliveredLocked(rec.SubscriptionID, rec.EventID)
+	}
 	found := -1
 	for i, r := range s.deliveries {
 		if r.SubscriptionID == rec.SubscriptionID && r.EventID == rec.EventID {
@@ -248,7 +280,8 @@ func (s *Store) RecordDelivery(rec DeliveryRecord) error {
 		}
 	}
 	if found >= 0 {
-		s.deliveries[found] = rec
+		copy(s.deliveries[found:], s.deliveries[found+1:])
+		s.deliveries[len(s.deliveries)-1] = rec
 	} else {
 		s.deliveries = append(s.deliveries, rec)
 		for len(s.deliveries) > MaxDeliveryRecords {

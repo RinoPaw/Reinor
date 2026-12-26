@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"log"
 	"net/http"
@@ -16,9 +17,7 @@ import (
 	"time"
 )
 
-// Owner is the single owner principal for all subscriptions. Reinor is a
-// one-owner tool and its /mcp endpoint is already owner-authenticated, so
-// subscriptions are not distinguished by client.
+// Owner names the single principal for embedded dispatchers without OAuth.
 const Owner = "owner"
 
 // Dispatcher matches events to subscriptions and delivers them by webhook.
@@ -30,11 +29,13 @@ type Dispatcher struct {
 	// DeviceKnown, when set, is consulted at delivery time to re-check that
 	// a filtered device still exists. Nil disables the check.
 	DeviceKnown func(deviceID string) bool
+	Authorized  func(principal string) bool
 	// AllowPrivateCallbacks disables the public-address check for callback
 	// URLs. It exists only for tests against a loopback callback server and
 	// must never be enabled in production.
 	AllowPrivateCallbacks bool
 
+	changes     [32]sync.Mutex
 	mu          sync.Mutex
 	inFlight    map[string]bool
 	maxAttempts int
@@ -62,7 +63,7 @@ func WithSleep(sleep func(time.Duration)) Option {
 func NewDispatcher(store *Store, opts ...Option) *Dispatcher {
 	d := &Dispatcher{
 		store:       store,
-		client:      &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		client:      callbackClient(),
 		now:         time.Now,
 		sleep:       time.Sleep,
 		inFlight:    map[string]bool{},
@@ -74,7 +75,7 @@ func NewDispatcher(store *Store, opts ...Option) *Dispatcher {
 	return d
 }
 
-// backoff delays between attempts: 1s, 2s, 4s, 8s, 16s.
+// backoff delays between attempts: 1s, 2s, 4s, 8s for five attempts.
 func backoff(attempt int) time.Duration {
 	if attempt < 0 {
 		attempt = 0
@@ -87,6 +88,7 @@ func backoff(attempt int) time.Duration {
 
 // SubscribeRequest is the validated form of an events/subscribe call.
 type SubscribeRequest struct {
+	Principal string
 	Name      string
 	Arguments map[string]any
 	URL       string
@@ -96,6 +98,15 @@ type SubscribeRequest struct {
 	// NoExpiry is set when ttlMs was explicitly null: the subscription
 	// never expires and refreshBefore is null.
 	NoExpiry bool
+}
+
+// Serialize refresh, verification and unsubscribe for a given subscription.
+// Fixed stripes keep lock storage bounded without holding the store lock
+// across a network call.
+func (d *Dispatcher) lockChange(id string) func() {
+	lock := &d.changes[crc32.ChecksumIEEE([]byte(id))%uint32(len(d.changes))]
+	lock.Lock()
+	return lock.Unlock
 }
 
 // Subscribe validates, verifies the callback, and stores the subscription
@@ -121,10 +132,17 @@ func (d *Dispatcher) Subscribe(ctx context.Context, req SubscribeRequest) (*Subs
 	if err := ValidateCallbackURL(req.URL, d.AllowPrivateCallbacks); err != nil {
 		return nil, err
 	}
-	id, err := SubscriptionID(Owner, req.Name, req.URL, req.Arguments)
+	if req.Principal == "" {
+		req.Principal = Owner
+	}
+	if d.Authorized != nil && !d.Authorized(req.Principal) {
+		return nil, invalidParams("inactive principal")
+	}
+	id, err := SubscriptionID(req.Principal, req.Name, req.URL, req.Arguments)
 	if err != nil {
 		return nil, err
 	}
+	defer d.lockChange(id)()
 	now := d.now().UTC()
 	var refreshBefore *time.Time
 	switch {
@@ -134,19 +152,16 @@ func (d *Dispatcher) Subscribe(ctx context.Context, req SubscribeRequest) (*Subs
 		rb := now.Add(DefaultTTL)
 		refreshBefore = &rb
 	default:
-		if *req.TTLMs < 0 {
-			return nil, invalidParams("ttlMs must not be negative")
+		if *req.TTLMs <= 0 {
+			return nil, invalidParams("ttlMs must be positive")
 		}
-		ttl := time.Duration(*req.TTLMs) * time.Millisecond
-		if ttl > MaxTTL {
-			ttl = MaxTTL
-		}
+		ttl := time.Duration(min(*req.TTLMs, MaxTTL.Milliseconds())) * time.Millisecond
 		rb := now.Add(ttl)
 		refreshBefore = &rb
 	}
 	sub := &Subscription{
 		ID:            id,
-		Owner:         Owner,
+		Owner:         req.Principal,
 		Name:          req.Name,
 		Arguments:     req.Arguments,
 		CallbackURL:   req.URL,
@@ -156,11 +171,20 @@ func (d *Dispatcher) Subscribe(ctx context.Context, req SubscribeRequest) (*Subs
 		RefreshBefore: refreshBefore,
 	}
 	if existing, ok := d.store.Get(id); ok {
-		sub.CreatedAt = existing.CreatedAt
+		if !existing.Expired(now) {
+			sub.CreatedAt = existing.CreatedAt
+			if existing.SecretHash != sub.SecretHash {
+				sub.PreviousSecret = existing.Secret
+				sub.RotationUntil = now.Add(5 * time.Minute)
+			} else if now.Before(existing.RotationUntil) {
+				sub.PreviousSecret = existing.PreviousSecret
+				sub.RotationUntil = existing.RotationUntil
+			}
+		}
 		sub.VerifiedAt = existing.VerifiedAt
 		sub.VerifiedURL = existing.VerifiedURL
 		// Reuse a recent verification for the same URL and secret.
-		if existing.VerifiedURL == req.URL && existing.SecretHash == sub.SecretHash &&
+		if !existing.Expired(now) && existing.VerifiedURL == req.URL && existing.SecretHash == sub.SecretHash &&
 			!existing.VerifiedAt.IsZero() && now.Sub(existing.VerifiedAt) < VerificationCacheTTL {
 			if err := d.store.Upsert(sub); err != nil {
 				return nil, err
@@ -170,6 +194,9 @@ func (d *Dispatcher) Subscribe(ctx context.Context, req SubscribeRequest) (*Subs
 	}
 	if err := d.verifyCallback(ctx, sub); err != nil {
 		return nil, err
+	}
+	if sub.Expired(d.now()) {
+		return nil, invalidParams("subscription expired during verification")
 	}
 	sub.VerifiedAt = now
 	sub.VerifiedURL = req.URL
@@ -201,7 +228,10 @@ func (d *Dispatcher) verifyCallback(ctx context.Context, sub *Subscription) erro
 	req.Header.Set("X-MCP-Subscription-Id", sub.ID)
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return callbackError("timeout", "callback verification request failed")
+		if e, ok := err.(interface{ Timeout() bool }); ok && e.Timeout() {
+			return callbackError("timeout", "callback verification timed out")
+		}
+		return callbackError("challenge_failed", "callback verification request failed")
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
@@ -235,7 +265,7 @@ func hmacEqual(a, b string) bool {
 
 // Unsubscribe removes the matching subscription. Unknown subscriptions
 // are not an error: unsubscribe is idempotent.
-func (d *Dispatcher) Unsubscribe(name string, args map[string]any, url string) error {
+func (d *Dispatcher) Unsubscribe(principal, name string, args map[string]any, url string) error {
 	if _, ok := Definitions[name]; !ok {
 		return invalidParams(fmt.Sprintf("unknown event %q", name))
 	}
@@ -248,38 +278,43 @@ func (d *Dispatcher) Unsubscribe(name string, args map[string]any, url string) e
 	if url == "" {
 		return invalidParams("delivery.url is required")
 	}
-	id, err := SubscriptionID(Owner, name, url, args)
+	if principal == "" {
+		principal = Owner
+	}
+	if d.Authorized != nil && !d.Authorized(principal) {
+		return invalidParams("inactive principal")
+	}
+	id, err := SubscriptionID(principal, name, url, args)
 	if err != nil {
 		return err
 	}
+	defer d.lockChange(id)()
 	return d.store.Delete(id)
 }
 
-// Publish delivers an event to every matching, unexpired subscription.
-// Delivery runs in background goroutines; Publish itself never blocks on
-// the network and never calls back into the hub synchronously.
-func (d *Dispatcher) Publish(ctx context.Context, ev Event) {
+// Publish reserves each matching delivery before starting background work.
+// The count excludes successful duplicates, expired and in-flight deliveries.
+func (d *Dispatcher) Publish(ctx context.Context, ev Event) int {
+	queued := 0
 	for _, sub := range d.store.Matching(ev) {
-		sub := sub
-		go d.deliverAsync(ctx, sub, ev)
-	}
-}
-
-func (d *Dispatcher) deliverAsync(ctx context.Context, sub *Subscription, ev Event) {
-	key := deliveredKey(sub.ID, ev.ID)
-	d.mu.Lock()
-	if d.inFlight[key] {
-		d.mu.Unlock()
-		return
-	}
-	d.inFlight[key] = true
-	d.mu.Unlock()
-	defer func() {
+		if sub.Expired(d.now()) {
+			continue
+		}
+		key := deliveredKey(sub.ID, ev.ID)
 		d.mu.Lock()
-		delete(d.inFlight, key)
+		if d.inFlight[key] || d.store.WasDelivered(sub.ID, ev.ID) {
+			d.mu.Unlock()
+			continue
+		}
+		d.inFlight[key] = true
 		d.mu.Unlock()
-	}()
-	d.Deliver(ctx, sub, ev)
+		queued++
+		go func() {
+			defer func() { d.mu.Lock(); delete(d.inFlight, key); d.mu.Unlock() }()
+			d.Deliver(ctx, sub, ev)
+		}()
+	}
+	return queued
 }
 
 // Deliver synchronously delivers one event to one subscription with
@@ -295,27 +330,15 @@ func (d *Dispatcher) Deliver(ctx context.Context, sub *Subscription, ev Event) D
 	}
 	finish := func() DeliveryRecord {
 		rec.UpdatedAt = d.now().UTC()
-		_ = d.store.RecordDelivery(rec)
+		if err := d.store.RecordDelivery(rec); err != nil {
+			log.Printf("events delivery subscription=%s event=%s persistence failed", sub.ID, ev.ID)
+		}
 		return rec
-	}
-	if sub.Expired(now) {
-		rec.Status = DeliveryExpired
-		rec.LastError = "subscription expired"
-		log.Printf("events delivery subscription=%s event=%s status=expired", sub.ID, ev.ID)
-		return finish()
 	}
 	if d.store.WasDelivered(sub.ID, ev.ID) {
 		rec.Status = DeliveryDuplicate
-		log.Printf("events delivery subscription=%s event=%s status=duplicate", sub.ID, ev.ID)
-		return finish()
-	}
-	if d.DeviceKnown != nil {
-		if deviceID, ok := sub.Arguments["device_id"].(string); ok && deviceID != "" && !d.DeviceKnown(deviceID) {
-			rec.Status = DeliverySkipped
-			rec.LastError = "device no longer known"
-			log.Printf("events delivery subscription=%s event=%s status=skipped", sub.ID, ev.ID)
-			return finish()
-		}
+		// Preserve the original receipt and status code.
+		return rec
 	}
 	body, err := json.Marshal(ev)
 	if err != nil {
@@ -338,8 +361,35 @@ func (d *Dispatcher) Deliver(ctx context.Context, sub *Subscription, ev Event) D
 		if attempt > 0 {
 			d.sleep(backoff(attempt - 1))
 		}
-		rec.Attempts = attempt + 1
 		ts := d.now().UTC()
+		current, active := d.store.Get(sub.ID)
+		if !active || !current.CreatedAt.Equal(sub.CreatedAt) || current.Name != ev.Name || !Matches(current.Arguments, ev) {
+			rec.Status = DeliverySkipped
+			rec.LastError = "subscription no longer active"
+			return finish()
+		}
+		sub = current
+		if d.Authorized != nil && !d.Authorized(sub.Owner) {
+			rec.Status = DeliverySkipped
+			rec.LastError = "inactive principal"
+			return finish()
+		}
+		if sub.Expired(ts) {
+			rec.Status = DeliveryExpired
+			rec.LastError = "subscription expired"
+			return finish()
+		}
+		if deviceID, ok := ev.Data["device_id"].(string); ok && d.DeviceKnown != nil && !d.DeviceKnown(deviceID) {
+			rec.Status = DeliverySkipped
+			rec.LastError = "device no longer known"
+			return finish()
+		}
+		if ctx.Err() != nil {
+			rec.LastError = "cancelled"
+			return finish()
+		}
+		rec.Attempts = attempt + 1
+		rec.LastStatusCode = 0
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, sub.CallbackURL, bytes.NewReader(body))
 		if err != nil {
 			rec.LastError = "callback request could not be built"
@@ -348,7 +398,11 @@ func (d *Dispatcher) Deliver(ctx context.Context, sub *Subscription, ev Event) D
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("webhook-id", ev.ID)
 		req.Header.Set("webhook-timestamp", fmt.Sprint(ts.Unix()))
-		req.Header.Set("webhook-signature", Sign(sub.Secret, ev.ID, ts, body))
+		sig := Sign(sub.Secret, ev.ID, ts, body)
+		if len(sub.PreviousSecret) > 0 && ts.Before(sub.RotationUntil) {
+			sig += " " + Sign(sub.PreviousSecret, ev.ID, ts, body)
+		}
+		req.Header.Set("webhook-signature", sig)
 		req.Header.Set("X-MCP-Subscription-Id", sub.ID)
 		resp, err := d.client.Do(req)
 		if err != nil {
@@ -362,12 +416,12 @@ func (d *Dispatcher) Deliver(ctx context.Context, sub *Subscription, ev Event) D
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			rec.Status = DeliveryDelivered
 			rec.LastError = ""
-			_ = d.store.MarkDelivered(sub.ID, ev.ID)
+
 			log.Printf("events delivery subscription=%s event=%s status=delivered attempt=%d code=%d", sub.ID, ev.ID, rec.Attempts, resp.StatusCode)
 			return finish()
 		}
-		// 410 Gone and 413 Payload Too Large are never retried.
-		if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusRequestEntityTooLarge {
+		// Only a timeout, throttling or a server error can recover on retry.
+		if resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
 			rec.LastError = fmt.Sprintf("callback returned status %d; not retried", resp.StatusCode)
 			log.Printf("events delivery subscription=%s event=%s status=failed attempt=%d code=%d", sub.ID, ev.ID, rec.Attempts, resp.StatusCode)
 			return finish()

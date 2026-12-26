@@ -82,7 +82,7 @@ func alternateHTTPS(next http.Handler) http.Handler {
 	})
 }
 
-func alternateMCPServers(entries []alternateEntry, owner, registryDir string, m *mcp.Server, primaryMux *http.ServeMux, transfersEnabled bool) ([]*http.Server, error) {
+func alternateMCPServers(entries []alternateEntry, owner, registryDir string, m *mcp.Server, primaryMux *http.ServeMux, transfersEnabled bool, issuers oauthlocal.Authorities) ([]*http.Server, error) {
 	servers := make([]*http.Server, 0, len(entries))
 	for _, entry := range entries {
 		// Avoid deriving a filesystem path from a host name. Each issuer keeps
@@ -92,6 +92,7 @@ func alternateMCPServers(entries []alternateEntry, owner, registryDir string, m 
 		if err != nil {
 			return nil, err
 		}
+		issuers[entry.Origin] = login
 		var transfers http.Handler
 		if transfersEnabled {
 			transfers = primaryMux
@@ -146,12 +147,13 @@ func parseTunnelEntry(raw, primaryListen string, alternates []alternateEntry, pr
 // tunnelMCPServer builds the loopback listener for tunnel-client. Unlike
 // alternate entries it does not require X-Forwarded-Proto: https, because
 // the peer is the local tunnel-client process, not a TLS-terminating proxy.
-func tunnelMCPServer(entry alternateEntry, owner, registryDir string, m *mcp.Server, primaryMux *http.ServeMux, transfersEnabled bool) (*http.Server, error) {
+func tunnelMCPServer(entry alternateEntry, owner, registryDir string, m *mcp.Server, primaryMux *http.ServeMux, transfersEnabled bool, issuers oauthlocal.Authorities) (*http.Server, error) {
 	id := sha256.Sum256([]byte(entry.Origin))
 	login, err := oauthlocal.NewForOrigin(owner, filepath.Join(registryDir, fmt.Sprintf("oauth-clients-%x.json", id)), entry.Origin)
 	if err != nil {
 		return nil, err
 	}
+	issuers[entry.Origin] = login
 	var transfers http.Handler
 	if transfersEnabled {
 		transfers = primaryMux

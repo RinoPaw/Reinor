@@ -7,19 +7,59 @@ import (
 	"time"
 
 	"github.com/RinoPaw/Reinor/internal/events"
+	"github.com/RinoPaw/Reinor/internal/oauthlocal"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// MCP Events (ChatGPT webhook flavour) on the same authenticated /mcp
-// endpoint as the tools.
-//
-// The go-sdk v1.8.0 ServerCapabilities type has no top-level "events"
-// field, so the capability is advertised through
-// extensions["io.modelcontextprotocol/events"] (the SEP-3415 Beta key).
-// Whether ChatGPT discovers events from that key is unverified; see
-// docs/openai-tunnel-events.md. The three methods below are the ChatGPT
-// contract: events/list, events/subscribe, events/unsubscribe.
+// go-sdk v1.8 has no events field. Embed its original typed result so the
+// SDK still populates MCP 2.0 metadata, cache hints and resultType. Override
+// only the serialized capabilities, leaving tools and all other RPCs alone.
+type eventCapabilities struct {
+	*mcp.ServerCapabilities
+	Events struct{} `json:"events"`
+}
+
+type eventsInitialize struct {
+	*mcp.InitializeResult
+	Capabilities eventCapabilities `json:"capabilities"`
+}
+
+type eventsDiscover struct {
+	*mcp.DiscoverResult
+	Capabilities eventCapabilities `json:"capabilities"`
+}
+
+func advertiseEvents(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		res, err := next(ctx, method, req)
+		if err != nil {
+			return res, err
+		}
+		switch r := res.(type) {
+		case *mcp.InitializeResult:
+			return &eventsInitialize{r, eventCapabilities{ServerCapabilities: r.Capabilities}}, nil
+		case *mcp.DiscoverResult:
+			return &eventsDiscover{r, eventCapabilities{ServerCapabilities: r.Capabilities}}, nil
+		default:
+			return res, nil
+		}
+	}
+}
+
+// Custom results do not implement the SDK's private result-type setter.
+type eventResult struct {
+	mcp.ResultBase
+	ResultType string `json:"resultType,omitempty"`
+}
+
+func eventReply(p mcp.Params) eventResult {
+	var res eventResult
+	if version, _ := p.GetMeta()[mcp.MetaKeyProtocolVersion].(string); version >= "2026-07-28" {
+		res.ResultType = "complete"
+	}
+	return res
+}
 
 type eventsListParams struct {
 	mcp.ParamsBase
@@ -27,9 +67,9 @@ type eventsListParams struct {
 }
 
 type eventsListResult struct {
-	mcp.ResultBase
+	eventResult
 	Events     []events.EventDefinition `json:"events"`
-	NextCursor *string                  `json:"nextCursor"`
+	NextCursor *string                  `json:"nextCursor,omitempty"`
 }
 
 type eventsDeliveryParams struct {
@@ -48,7 +88,7 @@ type eventsSubscribeParams struct {
 }
 
 type eventsSubscribeResult struct {
-	mcp.ResultBase
+	eventResult
 	ID            string  `json:"id"`
 	RefreshBefore *string `json:"refreshBefore"`
 	Cursor        *string `json:"cursor"`
@@ -57,14 +97,13 @@ type eventsSubscribeResult struct {
 
 type eventsUnsubscribeParams struct {
 	mcp.ParamsBase
-	Name      string                `json:"name"`
-	Arguments map[string]any        `json:"arguments,omitempty"`
-	Delivery  *eventsDeliveryParams `json:"delivery,omitempty"`
-	URL       string                `json:"url,omitempty"`
+	Name      string               `json:"name"`
+	Arguments map[string]any       `json:"arguments,omitempty"`
+	Delivery  eventsDeliveryParams `json:"delivery"`
 }
 
 type eventsUnsubscribeResult struct {
-	mcp.ResultBase
+	eventResult
 }
 
 func eventsRPCError(err error) error {
@@ -80,23 +119,24 @@ func eventsRPCError(err error) error {
 }
 
 func registerEventMethods(m *mcp.Server, d *events.Dispatcher) {
+	m.AddReceivingMiddleware(advertiseEvents)
 	if err := mcp.AddReceivingCustomMethod(m, "events/list", func(_ context.Context, _ *mcp.ServerSession, params *eventsListParams) (*eventsListResult, error) {
 		if params.Cursor != "" {
 			// All definitions fit on one page.
-			return &eventsListResult{Events: []events.EventDefinition{}}, nil
+			return &eventsListResult{eventResult: eventReply(params), Events: []events.EventDefinition{}}, nil
 		}
-		return &eventsListResult{Events: events.SortedDefinitions()}, nil
+		return &eventsListResult{eventResult: eventReply(params), Events: events.SortedDefinitions()}, nil
 	}); err != nil {
 		panic(err)
 	}
 	if err := mcp.AddReceivingCustomMethod(m, "events/subscribe", func(ctx context.Context, _ *mcp.ServerSession, params *eventsSubscribeParams) (*eventsSubscribeResult, error) {
-		req := events.SubscribeRequest{
+		req := events.SubscribeRequest{Principal: oauthlocal.Principal(ctx),
 			Name:      params.Name,
 			Arguments: params.Arguments,
 			URL:       params.Delivery.URL,
 			Secret:    params.Delivery.Secret,
 		}
-		if params.Delivery.Mode != "" && params.Delivery.Mode != "webhook" {
+		if params.Delivery.Mode != "webhook" {
 			return nil, eventsRPCError(&events.Error{Code: -32602, Message: "delivery.mode must be webhook"})
 		}
 		if len(params.TTLMs) > 0 {
@@ -116,22 +156,21 @@ func registerEventMethods(m *mcp.Server, d *events.Dispatcher) {
 		}
 		var refreshBefore *string
 		if sub.RefreshBefore != nil {
-			s := sub.RefreshBefore.UTC().Format(time.RFC3339)
+			s := sub.RefreshBefore.UTC().Format(time.RFC3339Nano)
 			refreshBefore = &s
 		}
-		return &eventsSubscribeResult{ID: sub.ID, RefreshBefore: refreshBefore}, nil
+		return &eventsSubscribeResult{eventResult: eventReply(params), ID: sub.ID, RefreshBefore: refreshBefore}, nil
 	}); err != nil {
 		panic(err)
 	}
-	if err := mcp.AddReceivingCustomMethod(m, "events/unsubscribe", func(_ context.Context, _ *mcp.ServerSession, params *eventsUnsubscribeParams) (*eventsUnsubscribeResult, error) {
-		url := params.URL
-		if params.Delivery != nil && params.Delivery.URL != "" {
-			url = params.Delivery.URL
+	if err := mcp.AddReceivingCustomMethod(m, "events/unsubscribe", func(ctx context.Context, _ *mcp.ServerSession, params *eventsUnsubscribeParams) (*eventsUnsubscribeResult, error) {
+		if params.Delivery.Mode != "webhook" {
+			return nil, eventsRPCError(&events.Error{Code: -32602, Message: "delivery.mode must be webhook"})
 		}
-		if err := d.Unsubscribe(params.Name, params.Arguments, url); err != nil {
+		if err := d.Unsubscribe(oauthlocal.Principal(ctx), params.Name, params.Arguments, params.Delivery.URL); err != nil {
 			return nil, eventsRPCError(err)
 		}
-		return &eventsUnsubscribeResult{}, nil
+		return &eventsUnsubscribeResult{eventResult: eventReply(params)}, nil
 	}); err != nil {
 		panic(err)
 	}

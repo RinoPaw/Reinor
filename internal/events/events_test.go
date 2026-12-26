@@ -148,7 +148,7 @@ func TestValidateCallbackURL(t *testing.T) {
 	for _, bad := range []string{
 		"http://example.com/hook",
 		"https://127.0.0.1/hook",
-		"https://10.0.0.5/hook",
+		"https://10.0.0.5/hook", "https://203.0.113.10/hook", "https://[::ffff:127.0.0.1]/hook", "https://100.64.1.1/hook", "https://[2001:db8::1]/hook",
 		"https://192.168.1.1/hook",
 		"https://user:pass@example.com/hook",
 		"https://example.com/hook#frag",
@@ -158,9 +158,8 @@ func TestValidateCallbackURL(t *testing.T) {
 			t.Fatalf("bad callback URL accepted: %q", bad)
 		}
 	}
-	// TEST-NET-3 address: not private, loopback or link-local.
-	if err := ValidateCallbackURL("https://203.0.113.10/hook", false); err != nil {
-		t.Fatalf("public test-net URL rejected: %v", err)
+	if err := ValidateCallbackURL("https://1.1.1.1/hook", false); err != nil {
+		t.Fatalf("public URL rejected: %v", err)
 	}
 }
 
@@ -385,7 +384,7 @@ func TestDeliverExpiredSkipped(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Expire it by hand and persist.
-	past := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	past := d.now().Add(-time.Minute)
 	sub.RefreshBefore = &past
 	if err := s.Upsert(sub); err != nil {
 		t.Fatal(err)
@@ -410,13 +409,13 @@ func TestUnsubscribeIdempotent(t *testing.T) {
 	if _, err := d.Subscribe(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Unsubscribe(DeviceOffline, map[string]any{}, cs.server.URL+"/hook"); err != nil {
+	if err := d.Unsubscribe(Owner, DeviceOffline, map[string]any{}, cs.server.URL+"/hook"); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(d.Subscriptions()); got != 0 {
 		t.Fatalf("unsubscribe left %d subscriptions", got)
 	}
-	if err := d.Unsubscribe(DeviceOffline, map[string]any{}, cs.server.URL+"/hook"); err != nil {
+	if err := d.Unsubscribe(Owner, DeviceOffline, map[string]any{}, cs.server.URL+"/hook"); err != nil {
 		t.Fatalf("second unsubscribe must be idempotent: %v", err)
 	}
 }

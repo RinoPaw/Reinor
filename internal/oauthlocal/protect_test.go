@@ -32,6 +32,18 @@ func TestMCPChallengeAndRefresh(t *testing.T) {
 	unknown := issue("removed", "access", time.Hour)
 	calls := 0
 	handler := s.Protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal := Principal(r.Context())
+		issuers := Authorities{s.origin: s}
+		if !issuers.Active(principal) || strings.Contains(principal, owner) {
+			t.Fatal("missing or invalid principal")
+		}
+		if strings.HasSuffix(principal, "#client") {
+			delete(s.clients, "client")
+			if issuers.Active(principal) {
+				t.Fatal("removed OAuth client still authorized")
+			}
+			s.clients["client"] = Client{ID: "client"}
+		}
 		calls++
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -42,7 +54,7 @@ func TestMCPChallengeAndRefresh(t *testing.T) {
 		for _, v := range values {
 			req.Header.Add("Authorization", v)
 		}
-		if s.rejection(req.Header) != reason {
+		if _, got := s.authenticate(req.Header); got != reason {
 			t.Fatalf("incorrect classification for %q", reason)
 		}
 		rec := httptest.NewRecorder()

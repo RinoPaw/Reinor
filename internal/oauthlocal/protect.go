@@ -1,6 +1,7 @@
 package oauthlocal
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"log"
@@ -16,34 +17,61 @@ var (
 	errClient    = errors.New("unknown_client")
 )
 
+type principalKey struct{}
+
+// Principal is the configured issuer and OAuth client, never the access
+// token itself. It remains stable when a client refreshes its credentials.
+func Principal(ctx context.Context) string {
+	value, _ := ctx.Value(principalKey{}).(string)
+	return value
+}
+
+// Authorities contains only the issuers mounted at gateway startup.
+type Authorities map[string]*Server
+
+func (a Authorities) Active(principal string) bool {
+	issuer, id, ok := strings.Cut(principal, "#")
+	s := a[issuer]
+	if !ok || s == nil {
+		return false
+	}
+	if id == "" {
+		return s.primary
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok = s.clients[id]
+	return ok
+}
+
 // Return only fixed labels. Never log credentials, request bodies or parser errors.
-func (s *Server) rejection(h http.Header) string {
+func (s *Server) authenticate(h http.Header) (principal, reason string) {
 	values := h.Values("Authorization")
 	if len(values) == 0 {
-		return "missing"
+		return "", "missing"
 	}
 	if len(values) != 1 {
-		return "duplicate"
+		return "", "duplicate"
 	}
 	scheme, value, ok := strings.Cut(values[0], " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
-		return "scheme"
+		return "", "scheme"
 	}
 	value = strings.TrimLeft(value, " ")
 	if value == "" {
-		return "empty"
+		return "", "empty"
 	}
 	if s.primary && subtle.ConstantTimeCompare([]byte(value), s.owner) == 1 {
-		return ""
+		return s.origin + "#", ""
 	}
-	_, err := s.verify(value, "access")
+	clientID, err := s.verify(value, "access")
 	switch err {
 	case nil:
-		return ""
+		return s.origin + "#" + clientID, ""
 	case errExpired, errClaims, errClient, errSignature:
-		return err.Error()
+		return "", err.Error()
 	default:
-		return errInvalid.Error()
+		return "", errInvalid.Error()
 	}
 }
 
@@ -52,9 +80,9 @@ func (s *Server) rejection(h http.Header) string {
 // RFC 6750 invalid_token so clients can refresh without re-enrolling a device.
 func (s *Server) Protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reason := s.rejection(r.Header)
+		principal, reason := s.authenticate(r.Header)
 		if reason == "" {
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, principal)))
 			return
 		}
 		client := "other"
