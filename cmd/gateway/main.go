@@ -17,6 +17,7 @@ import (
 
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
+	"github.com/RinoPaw/Reinor/internal/events"
 	"github.com/RinoPaw/Reinor/internal/fileops"
 	"github.com/RinoPaw/Reinor/internal/oauthlocal"
 	"github.com/RinoPaw/Reinor/internal/operation"
@@ -93,10 +94,31 @@ type hub struct {
 	pending map[string]pending
 	known   map[string]string
 	stats   map[string]*connectionStats
+	// onEvent receives gateway-observed facts for MCP Events delivery.
+	// It must never block on the network or call back into the hub.
+	onEvent func(events.Event)
+	// unhealthyNotified debounces service.unhealthy per device.
+	unhealthyNotified map[string]time.Time
 }
 
 func newHub() *hub {
-	return &hub{stats: make(map[string]*connectionStats), agents: make(map[string]*agent), pending: make(map[string]pending), known: make(map[string]string)}
+	return &hub{stats: make(map[string]*connectionStats), agents: make(map[string]*agent), pending: make(map[string]pending), known: make(map[string]string), unhealthyNotified: make(map[string]time.Time)}
+}
+
+// publish emits one event to the MCP Events dispatcher, if wired.
+func (h *hub) publish(ev events.Event) {
+	if h.onEvent != nil {
+		h.onEvent(ev)
+	}
+}
+
+func newEvent(name string, data map[string]any) (events.Event, bool) {
+	ev, err := events.NewEvent(name, data)
+	if err != nil {
+		log.Printf("events: cannot build %s: %v", name, err)
+		return events.Event{}, false
+	}
+	return ev, true
 }
 func (h *hub) register(a *agent) {
 	h.mu.Lock()
@@ -124,17 +146,25 @@ func (h *hub) register(a *agent) {
 		_ = old.conn.Close(websocket.StatusPolicyViolation, "device reconnected")
 	}
 	log.Printf("agent online id=%s os=%s", a.id, a.os)
+	if ev, ok := newEvent(events.DeviceOnline, map[string]any{"device_id": a.id, "os": a.os}); ok {
+		h.publish(ev)
+	}
 }
 func (h *hub) remove(a *agent) {
 	close(a.done)
 	h.mu.Lock()
+	removed := false
+	reason := ""
 	if h.agents[a.id] == a {
+		removed = true
 		delete(h.agents, a.id)
+		reason = "transport_closed"
 		if s := h.stats[a.id]; s != nil {
 			s.disconnected = time.Now().UTC()
-			s.cause = "transport_closed"
+			s.cause = reason
 			if a.heartbeatFailed {
 				s.cause = "heartbeat_failed"
+				reason = s.cause
 			}
 		}
 	}
@@ -148,6 +178,11 @@ func (h *hub) remove(a *agent) {
 	}
 	h.mu.Unlock()
 	log.Printf("agent disconnected id=%s", a.id)
+	if removed {
+		if ev, ok := newEvent(events.DeviceOffline, map[string]any{"device_id": a.id, "reason": reason}); ok {
+			h.publish(ev)
+		}
+	}
 }
 
 // dropTemporary stops an approved guest session without affecting long-lived devices.
@@ -639,7 +674,16 @@ func main() {
 	agentToken := loadSecret("REINOR_AGENT_TOKEN_FILE")
 	controlToken := loadSecret("REINOR_CONTROL_TOKEN_FILE")
 	h := newHub()
-	m := mcp.NewServer(&mcp.Implementation{Name: "reinor", Version: "0.1.0"}, nil)
+	// MCP Events are advertised through the SEP-3415 Beta extension key.
+	// The go-sdk v1.8.0 ServerCapabilities type cannot emit a top-level
+	// "capabilities.events" field; whether ChatGPT discovers events from
+	// the extension key is unverified. See docs/openai-tunnel-events.md.
+	m := mcp.NewServer(&mcp.Implementation{Name: "reinor", Version: "0.1.0"}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{
+			Logging:    &mcp.LoggingCapabilities{},
+			Extensions: map[string]any{"io.modelcontextprotocol/events": map[string]any{}},
+		},
+	})
 	mode := os.Getenv("REINOR_MCP_MODE")
 	if mode == "" {
 		mode = "dual"
@@ -698,11 +742,24 @@ func main() {
 	})
 	registerUI(m, h, reg)
 	registerHealth(m, h, reg)
-	handler := newMCPHandler(m)
 	joinDB := gatewayEnv("REINOR_JOIN_DB")
 	if joinDB == "" {
 		joinDB = "/tmp/rinomesh-joins.json"
 	}
+	eventsStore, err := events.Open(joinDB + ".events")
+	if err != nil {
+		log.Fatalf("open events store: %v", err)
+	}
+	eventsDispatcher := events.NewDispatcher(eventsStore)
+	eventsDispatcher.DeviceKnown = func(id string) bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		_, ok := h.known[id]
+		return ok
+	}
+	h.onEvent = func(ev events.Event) { eventsDispatcher.Publish(context.Background(), ev) }
+	registerEventMethods(m, eventsDispatcher)
+	handler := newMCPHandler(m)
 	joins, err := newJoinStore(joinDB)
 	if err != nil {
 		log.Fatalf("open join registry: %v", err)
@@ -749,6 +806,20 @@ func main() {
 	if err != nil {
 		log.Fatalf("initialize alternate MCP entries: %v", err)
 	}
-	log.Printf("reinor gateway listening %s; alternate MCP listeners=%d", listen, len(alternates))
-	log.Fatal(serveMCPListeners(append([]*http.Server{server}, alternates...)))
+	servers := append([]*http.Server{server}, alternates...)
+	tunnel, err := parseTunnelEntry(os.Getenv("REINOR_OPENAI_TUNNEL"), listen, entries, origin)
+	if err != nil {
+		log.Fatalf("invalid OpenAI tunnel entry: %v", err)
+	}
+	if tunnel != nil {
+		tunnelServer, err := tunnelMCPServer(*tunnel, controlToken, filepath.Dir(joinDB), m, mux, public != "")
+		if err != nil {
+			log.Fatalf("initialize OpenAI tunnel entry: %v", err)
+		}
+		servers = append(servers, tunnelServer)
+		log.Printf("reinor gateway listening %s; alternate MCP listeners=%d; openai tunnel listener=%s", listen, len(alternates), tunnel.Listen)
+	} else {
+		log.Printf("reinor gateway listening %s; alternate MCP listeners=%d", listen, len(alternates))
+	}
+	log.Fatal(serveMCPListeners(servers))
 }

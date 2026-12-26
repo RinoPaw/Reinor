@@ -14,6 +14,7 @@ import (
 
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
+	"github.com/RinoPaw/Reinor/internal/events"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/task"
 	"github.com/RinoPaw/Reinor/internal/wire"
@@ -192,11 +193,13 @@ func runTask(h *hub, s *task.Store, a *agent, r task.Record, cmd string) {
 	})
 	if errors.Is(err, dispatch.ErrCancelled) {
 		update(task.Cancelled, nil, "", "", err.Error())
+		h.emitTaskTerminal(r, task.Cancelled, nil)
 		return
 	}
 	if err != nil {
 		if !dispatched || errors.Is(err, dispatch.ErrDisconnected) {
 			update(task.Failed, nil, "", "", err.Error())
+			h.emitTaskTerminal(r, task.Failed, nil)
 			return
 		}
 		update(task.Unknown, nil, "", "", err.Error())
@@ -210,8 +213,33 @@ func runTask(h *hub, s *task.Store, a *agent, r task.Record, cmd string) {
 		update(task.Unknown, nil, "", "", "unexpected task response")
 		return
 	}
-	update(finalStatus(reply), &reply.ExitCode, string(reply.Stdout), string(reply.Stderr), reply.Error)
+	status := finalStatus(reply)
+	update(status, &reply.ExitCode, string(reply.Stdout), string(reply.Stderr), reply.Error)
+	h.emitTaskTerminal(r, status, &reply.ExitCode)
 }
+
+// emitTaskTerminal publishes task.completed or task.failed for a terminal
+// task. Unknown outcomes are not published: the outcome is genuinely
+// unknown, not a failure.
+func (h *hub) emitTaskTerminal(r task.Record, status task.Status, exitCode *int32) {
+	data := map[string]any{"task_id": r.ID, "device_id": r.DeviceID, "status": string(status)}
+	var name string
+	switch status {
+	case task.Succeeded:
+		name = events.TaskCompleted
+		if exitCode != nil {
+			data["exit_code"] = *exitCode
+		}
+	case task.Failed, task.Cancelled, task.TimedOut:
+		name = events.TaskFailed
+	default:
+		return
+	}
+	if ev, ok := newEvent(name, data); ok {
+		h.publish(ev)
+	}
+}
+
 func finalStatus(reply wire.Envelope) task.Status {
 	status := task.Succeeded
 	if reply.Error == "task cancelled" {

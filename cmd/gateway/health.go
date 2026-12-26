@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/RinoPaw/Reinor/internal/events"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"time"
@@ -17,18 +18,39 @@ type connectionStats struct {
 }
 
 func (h *hub) heartbeat(a *agent, elapsed time.Duration, err error) {
+	// Build the event under the lock, publish after it: publishing must
+	// never run while hub.mu is held.
+	var ev *events.Event
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.agents[a.id] != a {
-		return
+	if h.agents[a.id] == a {
+		s := h.stats[a.id]
+		if err != nil {
+			if !a.heartbeatFailed {
+				a.heartbeatFailed = true
+				if e, ok := newEvent(events.ServiceUnhealthy, map[string]any{"device_id": a.id, "state": "stale", "reason": "heartbeat_failed"}); ok {
+					ev = &e
+				}
+			}
+		} else {
+			if s != nil && time.Since(s.seen) > 30*time.Second {
+				if last, ok := h.unhealthyNotified[a.id]; !ok || time.Since(last) > 30*time.Second {
+					h.unhealthyNotified[a.id] = time.Now().UTC()
+					if e, ok := newEvent(events.ServiceUnhealthy, map[string]any{"device_id": a.id, "state": "stale", "reason": "no_heartbeat_30s"}); ok {
+						ev = &e
+					}
+				}
+			}
+			a.heartbeatFailed = false
+			if s != nil {
+				s.seen = time.Now().UTC()
+				s.rtt = elapsed
+			}
+		}
 	}
-	if err != nil {
-		a.heartbeatFailed = true
-		return
+	h.mu.Unlock()
+	if ev != nil {
+		h.publish(*ev)
 	}
-	s := h.stats[a.id]
-	s.seen = time.Now().UTC()
-	s.rtt = elapsed
 }
 func (h *hub) health(id string) map[string]any {
 	h.mu.Lock()
