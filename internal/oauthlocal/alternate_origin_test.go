@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -77,6 +78,19 @@ func TestValidateOrigin(t *testing.T) {
 	for _, bad := range []string{"", "http://backup.example.com", "https://backup.example.com/", "https://backup.example.com/path", "https://u@backup.example.com", "https://backup.example.com?", "https://backup.example.com#", "https://backup.example.com:443", "https://*.example.com", "https://127.0.0.1", "https://foo..example.com", "https://BACKUP.example.com"} {
 		if err := ValidateOrigin(bad); err == nil {
 			t.Fatalf("accepted invalid input %q", bad)
+		}
+	}
+}
+
+func TestEntryParameters(t *testing.T) {
+	for k, want := range map[string]string{"resource": Resource, "scope": Scope} {
+		if !matchesEntry(url.Values{}, k, want) || !matchesEntry(url.Values{k: {want}}, k, want) {
+			t.Fatalf("valid %s rejected", k)
+		}
+		for _, v := range [][]string{{""}, {"other"}, {want, "other"}, {want, want}} {
+			if matchesEntry(url.Values{k: v}, k, want) {
+				t.Fatalf("invalid %s accepted", k)
+			}
 		}
 	}
 }

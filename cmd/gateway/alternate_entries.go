@@ -68,6 +68,20 @@ func alternateMCPMux(login *oauthlocal.Server, handler http.Handler, transfers h
 	return mux
 }
 
+// Only the trusted ingress may proxy to this loopback listener. Never
+// derive the issuer from forwarded headers or serve consent over HTTP.
+func alternateHTTPS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		if values := r.Header.Values("X-Forwarded-Proto"); len(values) != 1 || values[0] != "https" {
+			http.Error(w, "HTTPS required", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Strict-Transport-Security", "max-age=86400")
+		next.ServeHTTP(w, r)
+	})
+}
+
 func alternateMCPServers(entries []alternateEntry, owner, registryDir string, m *mcp.Server, primaryMux *http.ServeMux, transfersEnabled bool) ([]*http.Server, error) {
 	servers := make([]*http.Server, 0, len(entries))
 	for _, entry := range entries {
@@ -83,7 +97,7 @@ func alternateMCPServers(entries []alternateEntry, owner, registryDir string, m 
 			transfers = primaryMux
 		}
 		mux := alternateMCPMux(login, newMCPHandlerForOrigin(m, entry.Origin), transfers)
-		servers = append(servers, &http.Server{Addr: entry.Listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second})
+		servers = append(servers, &http.Server{Addr: entry.Listen, Handler: alternateHTTPS(mux), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second})
 	}
 	return servers, nil
 }

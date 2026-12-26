@@ -221,7 +221,7 @@ func requestTicketViaWS(address, endpoint, device, path string) error {
 	header := http.Header{"Authorization": []string{"Bearer join-request"}}
 	ctx := context.Background()
 	dialCtx, stop := context.WithTimeout(ctx, 15*time.Second)
-	conn, _, err := websocket.Dial(dialCtx, address, &websocket.DialOptions{HTTPHeader: header})
+	conn, _, err := websocket.Dial(dialCtx, address, &websocket.DialOptions{HTTPHeader: header, HTTPClient: gatewayHTTPClient})
 	stop()
 	if err != nil {
 		return err

@@ -169,6 +169,13 @@ func showAuthorized(w http.ResponseWriter,callbackURL string){
  _,_=io.WriteString(w,"<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><meta http-equiv='refresh' content='0;url="+address+"'><title>Reinor 授权成功</title><style>body{font:16px system-ui,sans-serif;max-width:440px;margin:8vh auto;padding:20px;color:#222}a{display:block;text-align:center;padding:14px;background:#1769c2;color:white;border-radius:6px;text-decoration:none;margin-top:18px}</style><h2>已授权 MCP 客户端</h2><p>正在返回客户端。如果浏览器没有自动跳转，请点击下面的按钮。</p><a rel='noreferrer' href='"+address+"'>返回客户端完成连接</a><p>请勿分享此页面的跳转地址。</p></html>")
 }
 
+// Optional parameters default to this one resource and permission. A
+// supplied value must unambiguously select the same resource or scope.
+func matchesEntry(v url.Values, key, expected string) bool {
+ values,ok:=v[key]
+ return !ok || len(values)==1 && values[0]==expected
+}
+
 func (s *Server)Authorize(w http.ResponseWriter,r *http.Request){
  switch r.Method{
  case http.MethodGet:
@@ -176,11 +183,10 @@ func (s *Server)Authorize(w http.ResponseWriter,r *http.Request){
   id:=params.Get("client_id")
   redirect:=params.Get("redirect_uri")
   challenge:=params.Get("code_challenge")
-  if params.Get("response_type")!="code"||params.Get("code_challenge_method")!="S256"||!validChallenge(challenge)||params.Get("resource")!=""&&params.Get("resource")!=s.resource {
+  if params.Get("response_type")!="code"||params.Get("code_challenge_method")!="S256"||!validChallenge(challenge)||!matchesEntry(params,"resource",s.resource) {
    http.Error(w,"Invalid OAuth authorization request",400);return
   }
-  scope:=params.Get("scope")
-  if scope!=""&&scope!=Scope{http.Error(w,"Unsupported scope",400);return}
+  if !matchesEntry(params,"scope",Scope){http.Error(w,"Unsupported scope",400);return}
   s.mu.Lock()
   client,ok:=s.clients[id]
   s.mu.Unlock()
@@ -285,8 +291,8 @@ func(s *Server)Token(w http.ResponseWriter,r *http.Request){
   if len(r.Header.Values("Authorization"))>0 {w.Header().Set("WWW-Authenticate",`Basic realm="Reinor"`)}
   oauthError(w,401,"invalid_client");return
  }
- resource:=r.PostForm.Get("resource")
- if resource!=""&&resource!=s.resource{oauthError(w,400,"invalid_target");return}
+ if !matchesEntry(r.PostForm,"resource",s.resource){oauthError(w,400,"invalid_target");return}
+ if !matchesEntry(r.PostForm,"scope",Scope){oauthError(w,400,"invalid_scope");return}
  switch r.PostForm.Get("grant_type"){
  case "authorization_code":
   code:=r.PostForm.Get("code")

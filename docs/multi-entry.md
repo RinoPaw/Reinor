@@ -13,7 +13,8 @@ The gateway adds optional dedicated loopback listeners via
 unique numeric IPv4 loopback addresses). The listener, not Host or forwarded
 headers, determines its OAuth resource and issuer. Proxy configuration must
 route each exact public hostname exclusively to its configured listener;
-reject all unrelated hostnames and preserve TLS, the existing OAuth validation,
+reject unrelated hostnames and overwrite X-Forwarded-Proto with the verified
+external scheme. The listener requires exactly one https value. Preserve TLS, OAuth validation,
 and unbuffered MCP responses. Do not expose a listener directly.
 
 Alternate listeners expose MCP, OAuth metadata/registration/consent/token,
@@ -21,8 +22,7 @@ health, and, when enabled centrally, the existing authenticated binary
 transfer capability paths. Transfer URLs generated during an alternate
 MCP request use the configured origin; their short-lived path and shared
 transfer state are unchanged. They do not expose device enrollment or the
-Agent WebSocket. Device-side failover and the single gateway itself remain
-separate reliability concerns.
+Agent WebSocket. The single gateway remains a shared point of failure.
 
 ## Rollout acceptance
 
@@ -42,3 +42,37 @@ separate reliability concerns.
 5. Do not claim gateway high availability: all listeners still share the
    same process and device registry. Runtime migration and independent
    production ingress changes need a separate readiness check.
+
+## Single-core configuration
+
+Set REINOR_MCP_ALT_ENTRIES on the Gateway, for example
+
+```json
+[{"origin":"https://mcp.example.com","listen":"127.0.0.1:18890"}]
+```
+
+Use a dedicated tunnel hostname with HTTP service http://127.0.0.1:18890
+and HTTP Host header 127.0.0.1:18890. Allow only the routes listed above,
+end the ingress rules with a 404, and never cache consent or transfer responses.
+A DNS alias alone cannot select a listener. Register the new /mcp URL as a
+separate connection. Direct and alternate clients see the same set of devices.
+Changing the Gateway binary or entries requires a restart. Let active tasks
+finish first. The enrolled Agent reconnects after the restart.
+
+## Device connectivity
+
+On an updated Agent, set REINOR_GATEWAY_FALLBACK_IP to the operator-verified
+direct IPv4 or IPv6 address of xuhuaai.top, without a port. It can also be
+provided at build time with -ldflags "-X main.gatewayFallbackIP=192.0.2.1"
+(replace the documentation address). An explicitly empty variable disables
+the fallback. Reissue the setting after an origin address change.
+
+For xuhuaai.top on port 443, the Agent tries normal DNS and TLS for up to
+5 seconds and, on failure, the configured IP for up to 9 seconds. Host, SNI,
+certificate verification and enrollment identity stay bound to xuhuaai.top.
+An explicit HTTPS proxy remains in control. Other gateways are unaffected.
+This covers WebSocket enrollment and reconnects, binary transfers and doctor.
+No HTTP status or completed handshake triggers request replay. Redirects are
+refused. A fallback connection is logged without credentials. This only
+addresses name resolution or routing to the same server. It cannot recover
+a failed gateway, an invalid origin certificate or a sleeping device.

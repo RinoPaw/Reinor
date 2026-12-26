@@ -262,7 +262,7 @@ func session(parent context.Context, url, id, token string) error {
 	pool := dispatch.New(slots)
 	header := http.Header{"Authorization": []string{"Bearer " + token}}
 	ctx, stop := context.WithTimeout(parent, 15*time.Second)
-	c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header})
+	c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header, HTTPClient: gatewayHTTPClient})
 	stop()
 	if err != nil {
 		return err

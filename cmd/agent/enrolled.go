@@ -8,9 +8,7 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -121,22 +119,13 @@ func enrolledMain(mode string, args []string) error {
 		fmt.Printf("enrollment=approved device=%s gateway=%s process=%s\n", saved.DeviceID, saved.Gateway, state)
 		return nil
 	case "doctor":
-		u, err := url.Parse(saved.Gateway)
-		if err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if _, err := net.DefaultResolver.LookupHost(ctx, u.Hostname()); err != nil {
-			return errors.New("DNS lookup failed")
-		}
-		fmt.Println("DNS=ok")
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, saved.Gateway+"/healthz", nil)
 		if err != nil {
 			return err
 		}
-		client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		resp, err := client.Do(req)
+		resp, err := gatewayHTTPClient.Do(req)
 		if err != nil {
 			return errors.New("Gateway HTTP/TCP/TLS probe failed")
 		}

@@ -117,3 +117,19 @@ func TestAlternateBindFailureKeepsPrimary(t *testing.T) {
 	}
 	t.Fatal("primary did not start")
 }
+
+func TestAlternateHTTPS(t *testing.T) {
+	h := alternateHTTPS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	for _, tc := range []struct {
+		proto []string
+		want  int
+	}{{nil, 403}, {[]string{"http"}, 403}, {[]string{"https", "http"}, 403}, {[]string{"https"}, 204}} {
+		req := httptest.NewRequest("GET", "/authorize", nil)
+		req.Header["X-Forwarded-Proto"] = tc.proto
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tc.want || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
+			t.Fatal(tc, w.Code)
+		}
+	}
+}
