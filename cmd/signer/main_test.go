@@ -43,7 +43,7 @@ func TestJoinInspectAndApprove(t *testing.T){
  now:=time.Unix(1800000000,0)
  home,identity:=testOwner(t,now)
  device,err:=trust.GenerateDevice();if err!=nil{t.Fatal(err)}
- request,err:=trust.NewJoinRequest(device,"https://xuhuaai.top",identity.AccountID,"rino-pc",now)
+ request,err:=trust.NewJoinRequest(device,"https://gateway.example.org",identity.AccountID,"workstation-demo",now)
  if err!=nil{t.Fatal(err)}
  data,err:=json.Marshal(request);if err!=nil{t.Fatal(err)}
  joinPath:=filepath.Join(t.TempDir(),"join.json")
@@ -74,7 +74,7 @@ func TestSignedCommandCanBeVerifiedByAgent(t *testing.T){
  now:=time.Unix(1800000000,0)
  home,identity:=testOwner(t,now)
  device,err:=trust.GenerateDevice();if err!=nil{t.Fatal(err)}
- gateway:="https://xuhuaai.top"
+ gateway:="https://gateway.example.org"
  raw,_,err:=invoke(t,now,"sign-command","--gateway",gateway,"--device",trust.DeviceID(device.PublicKey),"--command","hostname","--home",home)
  if err!=nil{t.Fatal(err)}
  var signed trust.SignedCommand

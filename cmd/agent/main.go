@@ -495,13 +495,27 @@ func main() {
 		}
 		return
 	}
-	url := flag.String("url", "wss://xuhuaai.top/agent/ws", "WSS gateway URL")
-	device := flag.String("device", "rino-pc", "stable device identifier")
+	url := flag.String("url", "", "WSS gateway URL")
+	device := flag.String("device", "", "stable device identifier")
 	tokenPath := flag.String("token-file", "", "path to agent bearer token")
 	flag.Parse()
 	if *tokenPath == "" {
 		log.Fatal("-token-file required")
 	}
+	if *device == "" {
+		*device = os.Getenv("REINOR_DEVICE")
+	}
+	if !validLocalDeviceID(*device) {
+		log.Fatal("set -device or REINOR_DEVICE to a valid device ID")
+	}
+	if *url == "" {
+		_, ws, err := resolveJoin(os.Getenv("REINOR_GATEWAY"), "")
+		if err != nil {
+			log.Fatal("set -url or REINOR_GATEWAY")
+		}
+		*url = ws
+	}
+	bindGateway(*url)
 	token := getToken(*tokenPath)
 	backoff := time.Second
 	for {

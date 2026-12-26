@@ -21,9 +21,9 @@ Keep current platform targets, including Windows 7 x86, on the same protocol.
 
 ## One-time Windows support
 
-The recipient downloads `reinor-agent-windows-amd64.zip` from the selected GitHub Release and extracts it. They double-click `Start-Temporary-Support.cmd`, verify what remote command access means, and give the operator the `join_...` Request ID. The randomly generated `temp-support-...` device ID avoids reusing another recipient's active session. The operator approves the corresponding request and revokes it afterward. Running it does not require local administrator privileges.
+The recipient downloads `reinor-windows-amd64.exe` from the selected GitHub Release and follows [temporary support](temporary-support.md). When packaging the optional launcher, place the verified binary beside `Start-Temporary-Support.cmd` as `reinor-agent.exe`. Recipients supply the trusted gateway, verify what remote command access means, and give the operator the `join_...` Request ID. The randomly generated `temp-support-...` device ID avoids reusing another recipient's active session. The operator approves the corresponding request and revokes it afterward. Running it does not require local administrator privileges.
 
-Permanent enrollment continues to use `reinor-agent.exe join -device DEVICE_ID` and writes a persistent credential with the user's explicit authorization. Temporary enrollment uses `-temporary` and stores no credential.
+Permanent enrollment continues to use `reinor-agent.exe join -gateway https://gateway.example.org -device DEVICE_ID` and writes a persistent credential with the user's explicit authorization. Temporary enrollment uses `-temporary` and stores no credential.
 
 ## Version creation
 

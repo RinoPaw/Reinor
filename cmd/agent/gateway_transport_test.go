@@ -11,7 +11,7 @@ import (
 )
 
 func TestGatewayDialOrder(t *testing.T) {
-	primary := "xuhuaai.top:443"
+	primary := "gateway.example.org:443"
 	backup := "192.0.2.1:443"
 	for _, tc := range []struct {
 		name                        string
@@ -80,7 +80,7 @@ func TestGatewayAddressScope(t *testing.T) {
 	if configuredFallbackIP() != "192.0.2.1" {
 		t.Fatal("expected IP")
 	}
-	client := newGatewayClient(configuredFallbackIP())
+	client := newGatewayClient("wss://gateway.example.org/agent/ws", configuredFallbackIP())
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -96,9 +96,25 @@ func TestGatewayAddressScope(t *testing.T) {
 		t.Fatal("redirect followed")
 	}
 	transport := client.Transport.(gatewayTransport).direct
-	for _, addr := range []string{"xuhuaai.top:80", "xuhuaai.top:8443", "localhost:443", "unrelated.example:443"} {
+	for _, addr := range []string{"gateway.example.org:80", "gateway.example.org:8443", "localhost:443", "unrelated.example:443"} {
 		if _, err := transport.DialTLSContext(context.Background(), "tcp", addr); err == nil || err.Error() != "unexpected gateway dial address" {
 			t.Fatal(addr, err)
 		}
+	}
+}
+
+func TestFallbackFollowsConfiguredEndpoint(t *testing.T) {
+	const ip = "192.0.2.1"
+	for _, ws := range []string{"", "ws://localhost/agent/ws", "wss://127.0.0.1/agent/ws", "wss://gateway.example.org:8443/agent/ws"} {
+		if newGatewayClient(ws, ip).Transport != nil {
+			t.Fatal("unexpected fallback for", ws)
+		}
+	}
+	tr := newGatewayClient("wss://other.example.net:443/agent/ws", ip).Transport.(gatewayTransport)
+	if tr.host != "other.example.net" {
+		t.Fatal("wrong fallback scope")
+	}
+	if _, err := tr.direct.DialTLSContext(context.Background(), "tcp", "gateway.example.org:443"); err == nil || err.Error() != "unexpected gateway dial address" {
+		t.Fatal("cross-origin fallback")
 	}
 }

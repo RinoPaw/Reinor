@@ -20,3 +20,11 @@ coverage/
 joined-*.json
 
 /internal/ui/bridge.jar
+
+# Local deployment configuration, operator notes and runtime state
+/deploy/android-apatch/reinor-boot/agent.conf
+/deploy/*.env
+/deploy/*.service.d/
+/docs/private/
+oauth-clients*.json
+*.local.conf

@@ -143,7 +143,9 @@ and build-tools 36.0.0 before compiling the Android target. The generated JAR
 is ignored by Git. For Termux builds copy the generated JAR from a trusted build
 of the same revision, then build with Termux Go and clang.
 
-## Running on the intended phone
+## Running on Android
+
+Replace the example origin with your own gateway and use a device alias.
 
 Download reinor-android-arm64 and SHA256SUMS from the same trusted GitHub
 release. In Termux, from their download directory, run
@@ -152,7 +154,7 @@ release. In Termux, from their download directory, run
 grep '  reinor-android-arm64$' SHA256SUMS | sha256sum -c - || exit 1
 mkdir -p "$HOME/.local/bin"
 install -m 700 reinor-android-arm64 "$HOME/.local/bin/reinor-agent"
-"$HOME/.local/bin/reinor-agent" join -device YOUR_DEVICE
+"$HOME/.local/bin/reinor-agent" join -gateway https://gateway.example.org -device YOUR_DEVICE
 ```
 
 Android executes commands with `/system/bin/sh -c` under the Agent identity. The Termux environment and PATH are inherited from the

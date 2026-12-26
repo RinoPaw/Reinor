@@ -23,7 +23,7 @@ type alternateEntry struct {
 	Listen string `json:"listen"`
 }
 
-func parseAlternateEntries(raw, primaryListen string) ([]alternateEntry, error) {
+func parseAlternateEntries(raw, primaryListen, primaryOrigin string) ([]alternateEntry, error) {
 	if raw == "" {
 		return nil, nil
 	}
@@ -33,7 +33,7 @@ func parseAlternateEntries(raw, primaryListen string) ([]alternateEntry, error) 
 	if err := dec.Decode(&entries); err != nil || !json.Valid([]byte(raw)) || entries == nil {
 		return nil, errors.New("REINOR_MCP_ALT_ENTRIES must be a JSON array of origin/listen objects")
 	}
-	origins := map[string]bool{oauthlocal.Origin: true}
+	origins := map[string]bool{primaryOrigin: true}
 	listens := map[string]bool{primaryListen: true}
 	for _, entry := range entries {
 		if err := oauthlocal.ValidateOrigin(entry.Origin); err != nil {

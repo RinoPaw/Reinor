@@ -47,7 +47,7 @@ Two independent fields matter: `supported` indicates whether the Agent implement
 - When capture cannot run, MCP returns a structured error with `device_id`, `code`, and `error`. For example:
 
 ```json
-{"device_id":"rino-tx","code":"NO_DESKTOP_SESSION","error":"desktop capture unavailable on device"}
+{"device_id":"server-demo","code":"NO_DESKTOP_SESSION","error":"desktop capture unavailable on device"}
 ```
 
 A future headless browser screenshot capability should use a separate ID (such as `browser.capture`), since a browser can render without a desktop.

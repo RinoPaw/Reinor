@@ -1,0 +1,3 @@
+# Copy to agent.conf on the device. Set both values for the existing enrollment.
+DEVICE_ID=
+DATA_DIR=

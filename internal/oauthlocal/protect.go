@@ -33,7 +33,7 @@ func (s *Server) rejection(h http.Header) string {
 	if value == "" {
 		return "empty"
 	}
-	if s.origin == Origin && subtle.ConstantTimeCompare([]byte(value), s.owner) == 1 {
+	if s.primary && subtle.ConstantTimeCompare([]byte(value), s.owner) == 1 {
 		return ""
 	}
 	_, err := s.verify(value, "access")

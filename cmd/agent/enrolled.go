@@ -105,6 +105,7 @@ func enrolledMain(mode string, args []string) error {
 	if err != nil {
 		return err
 	}
+	bindGateway(ws)
 	switch mode {
 	case "status":
 		state := "not_running"

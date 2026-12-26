@@ -22,10 +22,7 @@ import (
  "time"
 )
 
-const Origin = "https://xuhuaai.top"
-const Resource = Origin + "/mcp"
 const Scope = "device:execute"
-const Metadata = Origin + "/.well-known/oauth-protected-resource/mcp"
 
 type Client struct {
  ID string `json:"client_id"`
@@ -53,6 +50,7 @@ type CompletedAuthorization struct {
 type Server struct {
  mu sync.Mutex
  origin string
+ primary bool
  resource string
  metadata string
  owner []byte
@@ -63,8 +61,10 @@ type Server struct {
  authorizations map[string]Authorization
  completed map[string]CompletedAuthorization
 }
-func New(ownerToken,filename string)(*Server,error){
- return NewForOrigin(ownerToken,filename,Origin)
+// NewPrimary binds the owner bearer and existing primary signing domain to
+// the primary listener only. Issuer and audience are checked on every token.
+func NewPrimary(ownerToken,filename,origin string)(*Server,error){
+ return newServer(ownerToken,filename,origin,true)
 }
 
 // ValidateOrigin accepts only explicit HTTPS DNS origins; no path, query,
@@ -84,13 +84,17 @@ func ValidateOrigin(origin string) error {
 // NewForOrigin binds one OAuth instance to one configured origin and its own
 // registry. Distinct entry points never share codes, client IDs or audiences.
 func NewForOrigin(ownerToken,filename,origin string)(*Server,error){
+ return newServer(ownerToken,filename,origin,false)
+}
+
+func newServer(ownerToken,filename,origin string,primary bool)(*Server,error){
  if err:=ValidateOrigin(origin);err!=nil{return nil,err}
  if len(ownerToken)<32{return nil,errors.New("owner token too short")}
  if filename==""{return nil,errors.New("OAuth client storage path required")}
  domain:="rinomesh/oauth-signing/v1:"
- if origin!=Origin{domain="reinor/oauth-signing/by-origin/v1:"+origin+":"}
+ if !primary{domain="reinor/oauth-signing/by-origin/v1:"+origin+":"}
  derived:=sha256.Sum256([]byte(domain+ownerToken))
- s:=&Server{origin:origin,resource:origin+"/mcp",metadata:origin+"/.well-known/oauth-protected-resource/mcp",owner:[]byte(ownerToken),signing:derived[:],file:filename,clients:map[string]Client{},codes:map[string]Code{},authorizations:map[string]Authorization{},completed:map[string]CompletedAuthorization{}}
+ s:=&Server{primary:primary,origin:origin,resource:origin+"/mcp",metadata:origin+"/.well-known/oauth-protected-resource/mcp",owner:[]byte(ownerToken),signing:derived[:],file:filename,clients:map[string]Client{},codes:map[string]Code{},authorizations:map[string]Authorization{},completed:map[string]CompletedAuthorization{}}
  buf,err:=os.ReadFile(filename)
  if errors.Is(err,os.ErrNotExist){return s,nil}
  if err!=nil{return nil,err}

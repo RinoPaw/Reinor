@@ -13,6 +13,14 @@ import(
  "strings"
  "testing"
 )
+const Origin = "https://gateway.example.org"
+const Resource = Origin + "/mcp"
+const Metadata = Origin + "/.well-known/oauth-protected-resource/mcp"
+
+func newTestPrimary(owner, file string) (*Server, error) {
+ return NewPrimary(owner, file, Origin)
+}
+
 func TestOAuthFromRegistrationThroughRefresh(t *testing.T){
  for _,origin:=range []string{Origin,"https://backup.example.com"}{
   t.Run(origin,func(t *testing.T){testOAuthOrigin(t,origin)})
@@ -21,7 +29,9 @@ func TestOAuthFromRegistrationThroughRefresh(t *testing.T){
 func testOAuthOrigin(t *testing.T,origin string){
  resource:=origin+"/mcp"
  owner:="my-gateway-owner-token-with-64-character-random-value-demo"
- s,err:=NewForOrigin(owner,filepath.Join(t.TempDir(),"oauth-clients.json"),origin);if err!=nil{t.Fatal(err)}
+ create:=NewForOrigin
+ if origin==Origin{create=NewPrimary}
+ s,err:=create(owner,filepath.Join(t.TempDir(),"oauth-clients.json"),origin);if err!=nil{t.Fatal(err)}
  mux:=http.NewServeMux();s.InstallRoutes(mux)
  server:=httptest.NewServer(mux);defer server.Close()
  client:=server.Client()
@@ -46,7 +56,7 @@ func testOAuthOrigin(t *testing.T,origin string){
  if err:=json.NewDecoder(res.Body).Decode(&clientInfo);err!=nil{t.Fatal(err)};res.Body.Close()
  if res.StatusCode!=201{t.Fatalf("register: %d %+v",res.StatusCode,clientInfo)}
  id:=clientInfo["client_id"].(string)
- restored,err:=NewForOrigin(owner,s.file,origin);if err!=nil{t.Fatal(err)}
+ restored,err:=create(owner,s.file,origin);if err!=nil{t.Fatal(err)}
  if _,ok:=restored.clients[id];!ok{t.Fatal("client registration not persisted")}
  verifier:=strings.Repeat("v",43)
  hash:=sha256.Sum256([]byte(verifier))
@@ -100,7 +110,7 @@ func testOAuthOrigin(t *testing.T,origin string){
  if response.StatusCode!=200||!s.ValidAccess(refreshed["access_token"].(string)){t.Fatalf("refresh failed %+v",refreshed)}
 }
 func TestOAuthRejectsUnknownRedirectAndWrongPassword(t *testing.T){
- s,err:=New(strings.Repeat("x",48),filepath.Join(t.TempDir(),"clients.json"));if err!=nil{t.Fatal(err)}
+ s,err:=newTestPrimary(strings.Repeat("x",48),filepath.Join(t.TempDir(),"clients.json"));if err!=nil{t.Fatal(err)}
  mux:=http.NewServeMux();s.InstallRoutes(mux)
  server:=httptest.NewServer(mux);defer server.Close()
  bad:=`{"redirect_uris":["http://external.example/callback"],"token_endpoint_auth_method":"none"}`

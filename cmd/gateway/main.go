@@ -618,7 +618,24 @@ func registerExecuteTool(m *mcp.Server, h *hub, reg *operation.Registry) {
 	})
 }
 
+// An MCP-only installation can leave file transfers disabled. Neither
+// listener uses request headers to select the primary issuer.
+func primaryOrigin(public, mcp string) (string, error) {
+	if mcp == "" {
+		mcp = public
+	}
+	if err := oauthlocal.ValidateOrigin(mcp); err != nil {
+		return "", err
+	}
+	return mcp, nil
+}
+
 func main() {
+	public := os.Getenv("REINOR_PUBLIC_ORIGIN")
+	origin, err := primaryOrigin(public, os.Getenv("REINOR_MCP_ORIGIN"))
+	if err != nil {
+		log.Fatalf("configure REINOR_PUBLIC_ORIGIN or REINOR_MCP_ORIGIN: %v", err)
+	}
 	agentToken := loadSecret("REINOR_AGENT_TOKEN_FILE")
 	controlToken := loadSecret("REINOR_CONTROL_TOKEN_FILE")
 	h := newHub()
@@ -690,7 +707,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("open join registry: %v", err)
 	}
-	login, err := oauthlocal.New(controlToken, filepath.Join(filepath.Dir(joinDB), "oauth-clients.json"))
+	login, err := oauthlocal.NewPrimary(controlToken, filepath.Join(filepath.Dir(joinDB), "oauth-clients.json"), origin)
 	if err != nil {
 		log.Fatalf("open local OAuth: %v", err)
 	}
@@ -702,7 +719,7 @@ func main() {
 	}
 	registerTaskTools(m, h, tasks, reg)
 	mux := http.NewServeMux()
-	if err := installV2(m, h, mux, os.Getenv("REINOR_PUBLIC_ORIGIN"), joinDB+".transfers", reg); err != nil {
+	if err := installV2(m, h, mux, public, joinDB+".transfers", reg); err != nil {
 		log.Fatalf("initialize file v2: %v", err)
 	}
 	// Only /mcp is exposed externally. It accepts OAuth access tokens and
@@ -724,11 +741,11 @@ func main() {
 		listen = "127.0.0.1:18889"
 	}
 	server := &http.Server{Addr: listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
-	entries, err := parseAlternateEntries(os.Getenv("REINOR_MCP_ALT_ENTRIES"), listen)
+	entries, err := parseAlternateEntries(os.Getenv("REINOR_MCP_ALT_ENTRIES"), listen, origin)
 	if err != nil {
 		log.Fatalf("invalid alternate MCP entries: %v", err)
 	}
-	alternates, err := alternateMCPServers(entries, controlToken, filepath.Dir(joinDB), m, mux, os.Getenv("REINOR_PUBLIC_ORIGIN") != "")
+	alternates, err := alternateMCPServers(entries, controlToken, filepath.Dir(joinDB), m, mux, public != "")
 	if err != nil {
 		log.Fatalf("initialize alternate MCP entries: %v", err)
 	}

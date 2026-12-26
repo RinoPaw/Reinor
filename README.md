@@ -4,8 +4,6 @@
 
 Reinor is a standalone **Model Context Protocol (MCP)** application for managing and executing tasks on enrolled personal devices. It is deliberately separate from the mesh, router, DNS, and proxy infrastructure.
 
-**Naming:** **Knoven** is the private mesh-network project. **Reinor** is the network-independent device management and MCP application. The currently installed ChatGPT connector may still be displayed as **RinoCommander** until its connection title is updated.
-
 **Boundary:** Yggdrasil, LAN, Tailscale, or a conventional HTTPS network may provide connectivity. Reinor does not implement the network itself, and the network must continue working if Reinor is stopped or removed.
 
 ## What belongs here
@@ -33,7 +31,28 @@ Reinor is a standalone **Model Context Protocol (MCP)** application for managing
 - `internal/`: protocol framing, OAuth, registry and trust building blocks.
 - `proto/`: wire protocol.
 
-Some internal identifiers, persisted paths, service names, and default deployment URLs still use historical RinoMesh names so existing deployed clients keep working. These are **application compatibility details**, not a dependency on the retired Rino-Network repository. A later change can make the OAuth public origin configurable without changing the current deployment implicitly.
+## Configure a deployment
+
+Reinor has no built-in public server or device alias. All examples below
+use reserved example domains. Supply your own values outside this repo.
+
+- Gateway: set `REINOR_PUBLIC_ORIGIN` to your canonical HTTPS origin
+  (DNS name only, no path or trailing slash). This also enables file v2.
+  For MCP without file transfers set only `REINOR_MCP_ORIGIN`. If both
+  are set, the latter selects the primary OAuth issuer. Request headers
+  cannot change it. See [deployment settings](deploy/gateway.env.example).
+- Agent: first enrollment needs a trusted origin and a device alias.
+  Use `reinor join -gateway https://gateway.example.org -device workstation-demo`
+  or set `REINOR_GATEWAY` and `REINOR_DEVICE` locally before `reinor join`.
+  Explicit flags take priority. An existing device can resume a pending join
+  with its saved endpoint. A mismatched target is rejected.
+- After approval run **`reinor`**. If more than one enrollment exists,
+  select it with `reinor run -device YOUR_ALIAS`. Normal startup reads the
+  stored endpoint and does not register a new device. Token-file mode needs
+  an explicit WSS URL and device alias or the same environment variables.
+- Before upgrading, see the [deployment checklist](docs/rename-compatibility.md).
+  Keep real device names, addresses, callback identifiers and deployment
+  records out of the repository. See [private operator notes](docs/remote-operations.md).
 
 ## Concurrency and upgrades
 
@@ -64,7 +83,7 @@ Release assets are built by [GitHub Actions](.github/workflows/release.yml) from
 
 ## One-time support for a friend's computer
 
-The Agent supports `join -temporary -device temp-friend-mysql`. Temporary requests require explicit approval, have a 10-minute pending window and a 1-hour approved lifetime by default; the friend can explicitly request any positive duration (e.g. `-temporary-duration 3h30m`). The ticket is consumed after the first connection. The friend closes the Agent to stop remote commands; the operator can also call `revoke_temporary_session(request_id)` to invalidate the ticket and disconnect immediately. No enrollment file or startup service is created. See [temporary support security and workflow](docs/temporary-support.md). Existing permanent Agent enrollment remains unchanged.
+The Agent supports `join -gateway https://gateway.example.org -temporary -device temp-demo`. Temporary requests require explicit approval, have a 10-minute pending window and a 1-hour approved lifetime by default; the friend can explicitly request any positive duration (e.g. `-temporary-duration 3h30m`). The ticket is consumed after the first connection. The friend closes the Agent to stop remote commands; the operator can also call `revoke_temporary_session(request_id)` to invalidate the ticket and disconnect immediately. No enrollment file or startup service is created. See [temporary support security and workflow](docs/temporary-support.md). Existing permanent Agent enrollment remains unchanged.
 
 ## Optional Base64 command text
 
@@ -72,7 +91,7 @@ The MCP `execute_command` tool accepts an optional boolean `base64` argument, de
 
 ```json
 {
-  "device_id": "rino-pc-joined",
+  "device_id": "workstation-demo",
   "command": "R2V0LVNlcnZpY2UgTXlTUUw4MA==",
   "base64": true
 }
@@ -84,25 +103,18 @@ This example invokes `Get-Service MySQL80` on Windows. Encoding is only a transp
 
 Reinor's OAuth server supports dynamic registration for **any MCP client** with an HTTPS callback URI, including Gemini's `https://oauth-redirect.googleusercontent.com/r/...`, and loopback HTTP callbacks for local native applications. No platform-specific hostname or path allowlist is required.
 
-Use `https://xuhuaai.top/mcp` with automatic discovery at `https://xuhuaai.top/.well-known/oauth-authorization-server`. The Gateway accepts `POST /register` with `redirect_uris` and optional `client_name`. Public clients must send `token_endpoint_auth_method` set to `none`. Confidential clients can select `client_secret_basic` (the RFC 7591 default when omitted) or `client_secret_post`. Registration returns the generated secret once. Store it securely. The registry keeps only its digest. The same authentication method is required for both code exchange and refresh.
+Use `https://gateway.example.org/mcp` with automatic discovery at `https://gateway.example.org/.well-known/oauth-authorization-server`. The Gateway accepts `POST /register` with `redirect_uris` and optional `client_name`. Public clients must send `token_endpoint_auth_method` set to `none`. Confidential clients can select `client_secret_basic` (the RFC 7591 default when omitted) or `client_secret_post`. Registration returns the generated secret once. Store it securely. The registry keeps only its digest. The same authentication method is required for both code exchange and refresh.
 
 For Gemini, try automatic registration first. If prompted for manual setup, register its exact displayed redirect URI and use the issued client ID and secret with the matching authentication method. Never enter the Gateway control token in an app's client secret field. Only enter it on the trusted Reinor consent page after checking the exact callback URL. Every client still requires S256 PKCE and owner approval.
 
-**Gateway upgrade.** Deploy the Gateway alone. Existing public registrations and device bindings stay intact. New clients that omit the method receive Basic credentials. Verify discovery lists all three methods, then run `go test ./internal/oauthlocal ./cmd/gateway` and check a new connection through consent.
+Keep the issuer and registry paths unchanged during an upgrade. New clients that omit the method receive Basic credentials. Verify discovery lists all three methods, then run `go test ./internal/oauthlocal ./cmd/gateway` and check a new connection through consent.
 
 ## Operational compatibility
 
 For optional independently authorized MCP ingress origins, see [MCP multi-entry pilot](docs/multi-entry.md). Existing deployments need not change their current issuer or URL.
 
-The live deployment (as of 2026-10-29) uses `https://xuhuaai.top/mcp` as its authenticated MCP endpoint and `wss://xuhuaai.top/agent/ws` for outbound device Agent connections. These are configurable application endpoints at the hosting/proxy level; the MVP OAuth issuer currently defaults to this public domain. Moving Reinor source to a separate repository **does not** change the running Gateway or its enrolled Windows Agent automatically.
-
 The Agent executes PowerShell on Windows and `/bin/sh` on Linux, using the operating-system permissions of the Agent account. Reinor does not implement per-device privilege management; host sudo permissions remain controlled by the operating system. The MCP control surface must require authorization, restrict trusted clients, and never expose anonymous remote execution.
 
 Keep live enrollment tickets, OAuth tokens, owner credentials and generated configuration **outside Git**, even for private repositories.
 
-## Migration notes
-
-The project was extracted from experiments/rinomesh-mvp in RinoPaw/Rino-Network and maintained as RinoPaw/Hexveil before being named Reinor. The active Go module path is github.com/RinoPaw/Reinor.
-
-This source-only rename retains the existing deployed service names, config, credentials and enrolled-device state. Read docs/rename-compatibility.md before any deployment changes.
-The Linux Agent uses `/bin/sh -c` and has a systemd deployment documented in [docs/linux-agent.md](docs/linux-agent.md). The Windows Agent continues using PowerShell.
+See [Linux Agent setup](docs/linux-agent.md) and [Android Agent setup](docs/android-agent.md).

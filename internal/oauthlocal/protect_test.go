@@ -13,7 +13,7 @@ import (
 
 func TestMCPChallengeAndRefresh(t *testing.T) {
 	owner := strings.Repeat("o", 48)
-	s, err := New(owner, filepath.Join(t.TempDir(), "clients.json"))
+	s, err := newTestPrimary(owner, filepath.Join(t.TempDir(), "clients.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

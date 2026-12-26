@@ -21,7 +21,7 @@ func TestDCRClientAuthentication(t *testing.T) {
 	for _, requested := range []string{"", authBasic, authPost, authNone} {
 		t.Run("method_"+requested, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "clients.json")
-			s, err := New(owner, file)
+			s, err := newTestPrimary(owner, file)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -54,7 +54,7 @@ func TestDCRClientAuthentication(t *testing.T) {
 			if issued && (len(secret) < 43 || bytes.Contains(stored, []byte(secret)) || info["client_secret_expires_at"] != float64(0)) {
 				t.Fatal("invalid secret handling")
 			}
-			s, err = New(owner, file)
+			s, err = newTestPrimary(owner, file)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +124,7 @@ func TestDCRClientAuthentication(t *testing.T) {
 }
 
 func TestDCRRejectInvalidMethods(t *testing.T) {
-	s, err := New(strings.Repeat("o", 64), filepath.Join(t.TempDir(), "clients.json"))
+	s, err := newTestPrimary(strings.Repeat("o", 64), filepath.Join(t.TempDir(), "clients.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

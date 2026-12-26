@@ -16,13 +16,14 @@ import (
 
 func TestParseAlternateEntries(t *testing.T) {
 	const primary = "127.0.0.1:18889"
+	const origin = "https://gateway.example.org"
 	valid := `[{"origin":"https://backup.example.com","listen":"127.0.0.1:18890"},{"origin":"https://other.example.com","listen":"127.0.0.1:18891"}]`
-	if entries, err := parseAlternateEntries(valid, primary); err != nil || len(entries) != 2 {
+	if entries, err := parseAlternateEntries(valid, primary, origin); err != nil || len(entries) != 2 {
 		t.Fatalf("valid config failed: %v", err)
 	}
 	for _, invalid := range []string{
 		`null`,
-		`[{"origin":"https://xuhuaai.top","listen":"127.0.0.1:18890"}]`,
+		`[{"origin":"https://gateway.example.org","listen":"127.0.0.1:18890"}]`,
 		`[{"origin":"https://backup.example.com","listen":"0.0.0.0:18890"}]`,
 		`[{"origin":"https://backup.example.com","listen":"127.0.0.1:18889"}]`,
 		`[{"origin":"https://backup.example.com","listen":"127.0.0.1:0"}]`,
@@ -30,7 +31,7 @@ func TestParseAlternateEntries(t *testing.T) {
 		`[{"origin":"https://backup.example.com","listen":"127.0.0.1:18890"},{"origin":"https://backup.example.com","listen":"127.0.0.1:18891"}]`,
 		`[{"origin":"https://backup.example.com","listen":"127.0.0.1:18890"},{"origin":"https://other.example.com","listen":"127.0.0.1:18890"}]`,
 	} {
-		if _, err := parseAlternateEntries(invalid, primary); err == nil {
+		if _, err := parseAlternateEntries(invalid, primary, origin); err == nil {
 			t.Fatalf("accepted invalid config %s", invalid)
 		}
 	}
@@ -131,5 +132,30 @@ func TestAlternateHTTPS(t *testing.T) {
 		if w.Code != tc.want || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
 			t.Fatal(tc, w.Code)
 		}
+	}
+}
+
+func TestConfiguredPrimary(t *testing.T) {
+	const origin = "https://tenant.example.net"
+	for _, tc := range []struct{ public, mcp, want string }{
+		{origin, "", origin}, {"", origin, origin}, {"https://files.example.net", origin, origin},
+		{"", "", ""}, {"", "http://wrong.example.net", ""}, {origin, "https://user@wrong.example.net", ""},
+	} {
+		got, err := primaryOrigin(tc.public, tc.mcp)
+		if (err != nil) != (tc.want == "") || got != tc.want {
+			t.Fatalf("%+v: %q, %v", tc, got, err)
+		}
+	}
+	login, err := oauthlocal.NewPrimary(strings.Repeat("o", 48), filepath.Join(t.TempDir(), "primary.json"), origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "/.well-known/oauth-authorization-server", nil)
+	req.Host = "unrelated.example.net"
+	req.Header.Set("X-Forwarded-Host", req.Host)
+	rec := httptest.NewRecorder()
+	login.ServerMetadata(rec, req)
+	if !strings.Contains(rec.Body.String(), origin+"/authorize") || strings.Contains(rec.Body.String(), req.Host) {
+		t.Fatal("unexpected primary issuer")
 	}
 }

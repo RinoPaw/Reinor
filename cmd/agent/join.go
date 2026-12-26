@@ -31,7 +31,7 @@ type joinCredential struct {
 
 func joinURL(raw string) (string, string, error) {
 	u, err := url.Parse(raw)
-	if err != nil || u == nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+	if err != nil || u == nil || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") || (u.Path != "" && u.Path != "/") {
 		return "", "", errors.New("invalid Gateway URL")
 	}
 	if u.Scheme == "https" {
@@ -134,11 +134,32 @@ func saveJoinCredential(path string, saved joinCredential) error {
 var errJoinRejected = errors.New("device join rejected")
 var errJoinResumeInvalid = errors.New("saved pending join is no longer valid")
 
+// Only a matching, local enrollment can supply an omitted endpoint. The
+// normal credential check still verifies device and gateway before any dial.
+func resolveJoin(raw, path string) (string, string, error) {
+	if raw == "" && path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", "", err
+		}
+		if err == nil {
+			var saved joinCredential
+			if json.Unmarshal(data, &saved) != nil {
+				return "", "", errors.New("invalid enrollment file")
+			}
+			raw = saved.Gateway
+		}
+	}
+	if raw == "" {
+		return "", "", errors.New("set -gateway or REINOR_GATEWAY for first enrollment")
+	}
+	return joinURL(raw)
+}
+
 func joinMain(args []string) error {
-	hostname, _ := os.Hostname()
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
-	gateway := fs.String("gateway", "https://xuhuaai.top", "Gateway URL")
-	device := fs.String("device", hostname, "Device ID")
+	gateway := fs.String("gateway", "", "Gateway URL (or set REINOR_GATEWAY)")
+	device := fs.String("device", "", "Device ID (or set REINOR_DEVICE)")
 	enrollOnly := fs.Bool("enroll-only", false, "save approved enrollment and exit without starting a session")
 	temporary := fs.Bool("temporary", false, "one-time support session: no credential file and no automatic reconnect")
 	tempDuration := fs.Duration("temporary-duration", time.Hour, "consented positive session duration (default 1h), e.g. 30m, 3h30m, 48h; only with -temporary")
@@ -148,11 +169,21 @@ func joinMain(args []string) error {
 	if fs.NArg() > 0 {
 		return errors.New("unexpected positional arguments")
 	}
-	endpoint, ws, err := joinURL(*gateway)
-	if err != nil {
-		return err
+	if *device == "" {
+		*device = os.Getenv("REINOR_DEVICE")
+	}
+	if !validLocalDeviceID(*device) {
+		return errors.New("set -device or REINOR_DEVICE to a valid device ID")
+	}
+	if *gateway == "" {
+		*gateway = os.Getenv("REINOR_GATEWAY")
 	}
 	if *temporary {
+		_, ws, err := resolveJoin(*gateway, "")
+		if err != nil {
+			return err
+		}
+		bindGateway(ws)
 		if *enrollOnly {
 			return errors.New("-enroll-only cannot be used with -temporary")
 		}
@@ -170,6 +201,11 @@ func joinMain(args []string) error {
 		return err
 	}
 	defer lock.Close()
+	endpoint, ws, err := resolveJoin(*gateway, path)
+	if err != nil {
+		return err
+	}
+	bindGateway(ws)
 	stored, exists, err := readJoinCredential(path, endpoint, *device)
 	if err != nil {
 		return err

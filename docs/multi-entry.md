@@ -1,6 +1,6 @@
 # MCP multi-entry pilot
 
-The existing production origin remains `https://xuhuaai.top`. An additional
+Set the primary issuer with REINOR_PUBLIC_ORIGIN or explicitly with REINOR_MCP_ORIGIN. An additional
 entry is an independently configured HTTPS origin, not an alias silently
 accepted by the primary OAuth server. Each origin uses its own client
 registry, signing domain, resources, authorization codes and refresh/access
@@ -62,15 +62,15 @@ finish first. The enrolled Agent reconnects after the restart.
 ## Device connectivity
 
 On an updated Agent, set REINOR_GATEWAY_FALLBACK_IP to the operator-verified
-direct IPv4 or IPv6 address of xuhuaai.top, without a port. It can also be
+direct IPv4 or IPv6 address of the configured gateway, without a port. It can also be
 provided at build time with -ldflags "-X main.gatewayFallbackIP=192.0.2.1"
 (replace the documentation address). An explicitly empty variable disables
 the fallback. Reissue the setting after an origin address change.
 
-For xuhuaai.top on port 443, the Agent tries normal DNS and TLS for up to
+For the configured WSS gateway hostname on port 443, the Agent tries normal DNS and TLS for up to
 5 seconds and, on failure, the configured IP for up to 9 seconds. Host, SNI,
-certificate verification and enrollment identity stay bound to xuhuaai.top.
-An explicit HTTPS proxy remains in control. Other gateways are unaffected.
+certificate verification and enrollment identity stay bound to that hostname.
+An explicit HTTPS proxy remains in control. Only configure this per Agent process. Clear it before switching gateways.
 This covers WebSocket enrollment and reconnects, binary transfers and doctor.
 No HTTP status or completed handshake triggers request replay. Redirects are
 refused. A fallback connection is logged without credentials. This only

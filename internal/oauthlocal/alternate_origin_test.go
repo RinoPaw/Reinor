@@ -15,7 +15,7 @@ func TestAlternateOriginIsolation(t *testing.T) {
 	const alias = "https://backup.example.com"
 	owner := strings.Repeat("t", 48)
 	dir := t.TempDir()
-	main, err := New(owner, filepath.Join(dir, "primary.json"))
+	main, err := newTestPrimary(owner, filepath.Join(dir, "primary.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

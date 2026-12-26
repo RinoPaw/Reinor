@@ -2,6 +2,8 @@
 
 One-time support is for a friend's computer during a specific, consented troubleshooting session. It is independent of long-lived device enrollment and does not alter existing enrollment credentials.
 
+Replace the example origin below with the trusted operator gateway.
+
 ## Prerequisites
 
 - Reinor Gateway with temporary session support deployed.
@@ -11,24 +13,24 @@ One-time support is for a friend's computer during a specific, consented trouble
 
 ## On the friend's Windows computer
 
-Download the verified `reinor-agent-temp.exe` from the operator's trusted link, then run from a normal user terminal:
+Download the verified `reinor-windows-amd64.exe` from the operator's trusted link, then run from a normal user terminal:
 
 ```powershell
-.\reinor-agent-temp.exe join -temporary -device temp-friend-mysql -temporary-duration 3h30m
+.\reinor-windows-amd64.exe join -gateway https://gateway.example.org -temporary -device temp-demo -temporary-duration 3h30m
 ```
 
 Do not run as Administrator unless a diagnostic actually needs administrator rights and the friend separately approves that specific action. No service or startup task is created.
 
 ### On a Linux x86-64 computer
 
-Download `reinor-agent-temp-linux-amd64` from `https://xuhuaai.top/rtl`, then launch from an unprivileged shell:
+Download `reinor-linux-amd64` from the verified release, then launch from an unprivileged shell:
 
 ```sh
-chmod +x reinor-agent-temp-linux-amd64
-./reinor-agent-temp-linux-amd64 join -temporary -device temp-friend-mysql
+chmod +x reinor-linux-amd64
+./reinor-linux-amd64 join -gateway https://gateway.example.org -temporary -device temp-demo
 ```
 
-Both download links retain stable filenames across releases. Do not run with sudo unless separately authorized for a specific step.
+Do not run with sudo unless separately authorized for a specific step.
 
 The program prints a `join_...` request ID, but **does not print or save the private join ticket**. The operator can discover the request with `list_join_requests`; the friend does not need to relay the ID. This is a 10-minute pending approval window.
 
