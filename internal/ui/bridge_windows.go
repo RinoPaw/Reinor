@@ -26,7 +26,11 @@ func (*Bridge) Features(context.Context) []capability.Status {
 	if !windowsAllowed() {
 		return nil
 	}
-	return []capability.Status{{ID: capability.UI, Supported: true, Available: true, Backend: "Windows.UIAutomation"}, {ID: WindowFeature, Supported: true, Available: true, Backend: "Win32"}}
+	session := desktop.Capability()
+	feature := func(id, backend string) capability.Status {
+		return capability.Status{ID: id, Supported: true, Available: session.Available, Reason: session.Reason, Backend: backend}
+	}
+	return []capability.Status{feature(capability.UI, "Windows.UIAutomation"), feature(WindowFeature, "Win32"), feature(VisualFeedback, "PrintWindow")}
 }
 func (*Bridge) Close() {}
 func (*Bridge) Call(ctx context.Context, data []byte) ([]byte, []byte, error) {

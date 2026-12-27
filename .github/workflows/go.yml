@@ -18,6 +18,8 @@ jobs:
         run: bash tests/deployment-defaults.sh
       - name: Test
         run: go test ./...
+      - name: Exercise an isolated signed Agent and Gateway rollout
+        run: go test -tags integration -count=1 -timeout 180s ./tests -run TestLoopbackRollout
       - name: Vet
         run: go vet ./...
       - name: Build Gateway (Linux)
@@ -32,7 +34,7 @@ jobs:
           bash tests/update-gateway.sh
 
   scoped-browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

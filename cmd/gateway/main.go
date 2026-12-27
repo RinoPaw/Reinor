@@ -725,7 +725,6 @@ func main() {
 	registerUI(m, h, reg)
 	registerHealth(m, h, reg)
 	registerUpgrade(m, h, reg)
-	registerRollout(m, h, reg)
 	registerInteraction(m, h, reg)
 	handler := newMCPHandler(m)
 	joinDB := gatewayEnv("REINOR_JOIN_DB")
@@ -745,6 +744,7 @@ func main() {
 	}
 	go h.checkpoint()
 	registerInventory(m, h, reg)
+	registerRollout(m, h, reg)
 	registerJoinTools(m, joins, h, reg)
 	registerFileTools(m, h, reg)
 	tasks, err := task.Open(joinDB + ".tasks")

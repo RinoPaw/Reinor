@@ -37,7 +37,7 @@ func (h *hub) interact(ctx context.Context, c ui.Command) *mcp.CallToolResult {
 		supported, ok := capability.Find(a.capabilities, ui.VisualFeedback)
 		if !ok || !supported.Available {
 			h.mu.Unlock()
-			return fail("ui.visual.v1 unavailable; update Android Agent before tapping")
+			return fail("ui.visual.v1 unavailable; check the interactive session and Agent capabilities before tapping")
 		}
 	}
 	h.mu.Unlock()
