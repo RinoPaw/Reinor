@@ -37,10 +37,19 @@ adb shell wm dismiss-keyguard
 adb install "$out/test.apk"
 adb push "$out/ui-test" /data/local/tmp/ui-test
 adb shell chmod 700 /data/local/tmp/ui-test
-adb shell am start -W -n dev.reinor.fixture/.Fixture
-sleep 2
-adb shell 'cd /data/local/tmp && REINOR_FIXTURE=1 ./ui-test -test.v -test.run TestAndroidFeedback -test.timeout 40s'
-adb shell am force-stop dev.reinor.fixture
-adb shell am start -W -n dev.reinor.fixture/.Fixture --es mode web
-sleep 2
-adb shell 'cd /data/local/tmp && REINOR_FIXTURE=1 ./ui-test -test.v -test.run TestAndroidWebForm -test.timeout 40s'
+# Report both fixture results even if one test fails. Never rerun a failed action.
+result=0
+run_fixture() {
+  adb shell am force-stop dev.reinor.fixture
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard
+  adb shell am start -W -n dev.reinor.fixture/.Fixture --es mode "$1"
+  if ! adb shell "cd /data/local/tmp && REINOR_FIXTURE=1 ./ui-test -test.v -test.run ^$2$ -test.timeout 50s"; then
+    result=1
+    adb shell dumpsys window | grep -E 'mCurrentFocus=|mFocusedApp=|mTopFocusedDisplayId=' || true
+    adb logcat -d -b crash -t 20 || true
+  fi
+}
+run_fixture native TestAndroidFeedback
+run_fixture web TestAndroidWebForm
+exit "$result"

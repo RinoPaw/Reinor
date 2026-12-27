@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/RinoPaw/Reinor/internal/wire"
 )
@@ -36,14 +37,35 @@ func fixture(t *testing.T) (func(Command) map[string]any, *[]byte) {
 
 const fixturePackage = "dev.reinor.fixture"
 
+// Activity launch and accessibility readiness are separate on a cold emulator.
+// Poll only the initial observation. No action ever passes through this loop.
+func fixtureReady(t *testing.T, send func(Command) map[string]any, label string) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(12 * time.Second)
+	watch := Observe{Capture: Capture{Device: "phone", Package: fixturePackage}, WaitText: label, WaitMS: 700}
+	for {
+		page := send(watch.Command("observe"))
+		switch page["error"] {
+		case nil:
+			if page["nodes"] != nil {
+				return page
+			}
+		case "WAIT_TIMEOUT", "NO_ACTIVE_WINDOW", "FOREGROUND_CHANGED":
+		default:
+			t.Fatalf("fixture startup: %v", page["error"])
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fixture never ready: %v", page["error"])
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
 func TestAndroidFeedback(t *testing.T) {
 	send, photo := fixture(t)
 	const pkg = fixturePackage
 	watch := Observe{Capture: Capture{Device: "phone", Package: pkg}}
-	initial := send(watch.Command("observe"))
-	if initial["error"] != nil || initial["nodes"] == nil {
-		t.Fatal(initial["error"])
-	}
+	initial := fixtureReady(t, send, "Next")
 	watch.Since = initial["state"].(string)
 	watch.WaitMS = 120
 	quiet := send(watch.Command("observe"))
@@ -164,11 +186,7 @@ func TestAndroidFeedback(t *testing.T) {
 
 func TestAndroidWebForm(t *testing.T) {
 	send, photo := fixture(t)
-	observe := Observe{Capture: Capture{Device: "phone", Package: fixturePackage}, WaitText: "First page", WaitMS: 6000}
-	base := send(observe.Command("observe"))
-	if base["error"] != nil {
-		t.Fatalf("WebView observation: %v", base["error"])
-	}
+	base := fixtureReady(t, send, "First page")
 	w := int(base["window_id"].(float64))
 	flow := Flow{Device: "phone", Package: fixturePackage, Window: &w, State: base["state"].(string), Screenshot: true, Steps: []Step{
 		{Op: "tap", Text: "Choose", WaitGone: "Ready", WaitText: "Selected", WaitMS: 4000},
