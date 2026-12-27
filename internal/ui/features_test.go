@@ -59,3 +59,32 @@ func TestIndependentUIPermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestBackendEvidenceAndRecovery(t *testing.T) {
+	var obs observations
+	base := obs.statuses(2000, true, granted)
+	initial, _ := capability.Find(base, injectID)
+	if initial.Evidence != "estimate" || initial.VerifiedAt != "" || initial.Backend != "UiAutomation.injectInputEvent" || obs.measurements() != nil {
+		t.Fatal(initial)
+	}
+	x := 1
+	c := Command{Op: "tap", Request: Request{X: &x}}
+	obs.record(c, []byte(`{"error":"INJECTION_DENIED"}`))
+	rejected, err := capability.Decode(obs.measurements())
+	if err != nil || len(rejected) != 1 || rejected[0].VerifiedAt == "" || rejected[0].Available {
+		t.Fatal(rejected, err)
+	}
+	obs.record(c, []byte(`{"action_accepted":true,"error":"WAIT_TIMEOUT"}`))
+	latest := obs.statuses(2000, true, granted)
+	st, _ := capability.Find(MergeMeasurements(latest, rejected), injectID)
+	if !st.Available || st.Evidence != "observed" || st.Reason != "" {
+		t.Fatal(st)
+	}
+	foreign := rejected[0]
+	foreign.Backend = "shell.input"
+	foreign.VerifiedAt = "2099-01-01T00:00:00Z"
+	st, _ = capability.Find(MergeMeasurements(latest, []capability.Status{foreign}), injectID)
+	if !st.Available {
+		t.Fatal("mixed up shell and UiAutomation evidence")
+	}
+}

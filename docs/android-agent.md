@@ -15,16 +15,31 @@ could use su from within Termux. This build only uses its existing identity.
 
 On connection and capability refresh, the Agent reads the Android Shell
 permission grants without capturing pixels, reading nodes or injecting input.
-The gateway routes through `ui.v2`. Inspect `ui.observe` for the accessibility
+The gateway requires `ui.v3` for Android UI. Upgrade Gateway and Android
+Agent together, reconnect and refresh discovery, including device.list,
+device.capabilities and the UI operations. Discard all prior states and
+references. A previous protocol returns `UI_PROTOCOL_MISMATCH` with required
+and advertised versions and an upgrade hint. When the Gateway masks an
+incompatible feature, device.list and device.capabilities show effective
+`capabilities` alongside `advertised_capabilities` and `ui_problem`.
+Windows desktop capture is independent.
+
+Inspect `ui.observe` for the accessibility
 tree, `ui.capture` for screenshots, `ui.input` for node actions (text and
 selector taps), and `ui.inject` for coordinate gestures and key events.
-These are estimates. Manufacturer policies, protected windows and other
-automation clients can still prevent operations. Unknown grants are reported
-as PERMISSION_UNKNOWN. A real permission failure updates the relevant field
-on the next capability refresh. A successful operation clears the failure.
+Each feature identifies its `backend`. Startup evidence is `estimate`,
+including PERMISSION_UNKNOWN. An actual success or permission denial records
+`observed` evidence and `verified_at` in the running Agent. UI replies update
+the Gateway cache for that connection. Device-scoped discovery exposes
+`details.ui_features`. A denied gesture does not disable tree access or node
+actions. Availability on ui.act means that its protocol is routable. Check
+the backend evidence separately. A later successful action clears its denial.
+Shell command results never establish UiAutomation permissions. No test
+gesture runs on connection or refresh.
 
 Use `reinor-agent ui-doctor` with no active bridge to check the Android
-connection without interacting with the screen. The bridge starts on demand
+connection without interacting with the screen. This launches an independent
+probe with fresh estimates. Read device.list for live operation evidence. The bridge starts on demand
 and exits on disconnect or after one minute idle.
 
 ## Foreground interaction
@@ -52,7 +67,7 @@ The following objects are the arguments to the discovered operation.
   "window_id": 7,
   "state": "<state from ui.observe>",
   "steps": [
-    {"op":"tap","text":"Next","wait_text":"Preview"},
+    {"op":"tap","text":"Next","wait_gone":"First page","wait_text":"Preview"},
     {"op":"tap","text":"Preview","wait_id":"dev.example.form:id/summary"}
   ]
 }
@@ -78,11 +93,64 @@ service. Use `screen.capture` for a standalone JPEG. Password nodes omit values
 and reject selector actions. Images and ordinary nodes may contain private data.
 No background screen recording or model service is required.
 
+### Same-window updates and text readback
+
+For a transition, set `wait_gone` to an exact visible old title. It must
+exist before dispatch, then disappear while `wait_text` or `wait_id` matches.
+Use a specific new title when possible. An old title disappearing into a
+loader with a persistent button cannot prove that new content is ready.
+Add `"screenshot":true` to the plan for one final full JPEG on success or
+a final-step wait timeout in the same window. Use the observation's physical
+and encoded dimensions. The tree and JPEG are sequential samples. Capture
+failure preserves the completed count. Check `observation.screenshot_error`.
+`step_ms` includes device execution and waiting, `wait_ms` contains the
+feedback portion of each returned step and `elapsed_ms` spans the device plan.
+Measure MCP round-trip time separately at the caller.
+
+A node `ref` binds its path, package, window, bounds, flags and complete
+value, including the tail beyond the preview. Select by `ref` or combine
+`class`, `focused:true`, `editable:true` and exact text/id filters. A single
+match is required. Example for an editor with duplicate blank labels:
+
+```json
+{"op":"input","class":"android.widget.EditText","editable":true,"focused":true,"value":"Example"}
+```
+
+By default any tree change stops dispatch. On a same-window `STALE_STATE`,
+inspect the returned observation. Only the first selector step may supply
+`dynamic_ref`, copied from one other passive text leaf such as a countdown.
+This requires a target `ref` and a newly satisfied wait condition. The bridge
+substitutes the old digest of that one leaf for comparison only. Its geometry,
+path and non-text properties as well as every other node must still match.
+No clock detection is automatic. Never select a page title, status or other
+meaningful text as the changing leaf. Keys, coordinates, swipes, region
+comparisons and later steps keep strict state checks. Nothing is replayed.
+
+```json
+{"op":"tap","ref":"<button ref>","dynamic_ref":"<timer ref>","wait_gone":"First page","wait_text":"Preview"}
+```
+
+Text previews contain at most 256 Unicode code points. Check `text_length`
+and `text_truncated`. Invoke ui.observe with device_id, package, `read_ref`,
+`offset` (default 0) and `limit` (default 256, maximum 1024). Append
+`segment.text` and advance to `segment.next_offset` until `segment.done`.
+A changed reference returns STALE_REF. Discard partial text in that case.
+The read is exclusive with screenshots, waits and since. Password values
+are never read or referenced. References are opaque and should stay private.
+
+Run `go test ./internal/ui ./cmd/gateway`, then the disposable emulator
+workflow. Verify a mixed-version list, a rejected then restored backend,
+a ticking label with a fixed target, an 800 ms delayed transition, and a
+multi-segment edit including a change beyond the preview. After upgrading
+a handset, repeat on a disposable native form and a WebView with a keyboard
+and floating window. Check zero dispatch on changed geometry and one dispatch
+on an unconfirmed transition. Keep screen content out of diagnostic logs.
+
 ### Visual feedback for a single tap
 
 Upgrade the Android Agent and Gateway together, then refresh discovery.
 The Gateway requires the Agent to advertise `ui.visual.v1` before dispatch.
-Ordinary plans still use tree feedback only. For an image-only page, add
+Ordinary plans use tree confirmation, with an optional final image. For an image-only page, add
 these fields to a fresh `ui.act` request with device, package, window and state:
 
 ```json

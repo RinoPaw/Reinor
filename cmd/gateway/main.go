@@ -21,6 +21,7 @@ import (
 	"github.com/RinoPaw/Reinor/internal/oauthlocal"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/task"
+	"github.com/RinoPaw/Reinor/internal/ui"
 	"github.com/RinoPaw/Reinor/internal/wire"
 	"github.com/coder/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -181,7 +182,7 @@ func (h *hub) list() []map[string]any {
 				item["temporary_request_id"] = a.temporaryID
 				item["expires_at"] = a.temporaryExpiresAt.UTC().Format(time.RFC3339)
 			}
-			item["capabilities"] = append([]capability.Status(nil), a.capabilities...)
+			putCapabilities(item, a.capabilities)
 			item["capabilities_observed_at"] = a.capObserved.UTC().Format(time.RFC3339Nano)
 			item["file_transfer"] = a.fileTransfer
 		}
@@ -244,6 +245,7 @@ func (h *hub) deviceCapabilities(ctx context.Context, deviceID string) ([]capabi
 		h.mu.Unlock()
 		return nil, time.Time{}, errors.New("device reconnected during capability probe")
 	}
+	statuses = ui.MergeMeasurements(statuses, target.capabilities)
 	target.capabilities = statuses
 	target.capObserved = observed
 	h.mu.Unlock()
@@ -648,19 +650,17 @@ func main() {
 		log.Fatal("invalid REINOR_MCP_MODE")
 	}
 	reg := operation.New(mode == "dual", h.operationAvailability)
-	operation.Register(reg, m, operation.Spec{Name: "device.list", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "list_devices", Description: "List online Reinor devices."}, func(ctx context.Context, req *mcp.CallToolRequest, args noArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "device.list", Effect: operation.Read, Version: "2"}, &mcp.Tool{Name: "list_devices", Description: "List online Reinor devices."}, func(ctx context.Context, req *mcp.CallToolRequest, args noArgs) (*mcp.CallToolResult, any, error) {
 		return result(h.list(), false), nil, nil
 	})
-	operation.Register(reg, m, operation.Spec{Name: "device.capabilities", Effect: operation.Read, Version: "1", Requires: []string{"online"}}, &mcp.Tool{Name: "get_device_capabilities", Description: "Probe device capabilities now; support and availability are separate and can change after login."}, func(ctx context.Context, req *mcp.CallToolRequest, args deviceArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "device.capabilities", Effect: operation.Read, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "get_device_capabilities", Description: "Probe device capabilities now; support and availability are separate and can change after login."}, func(ctx context.Context, req *mcp.CallToolRequest, args deviceArgs) (*mcp.CallToolResult, any, error) {
 		caps, observed, err := h.deviceCapabilities(ctx, args.DeviceID)
 		if err != nil {
 			return result(map[string]string{"error": err.Error()}, true), nil, nil
 		}
-		return result(map[string]any{
-			"device_id":    args.DeviceID,
-			"capabilities": caps,
-			"observed_at":  observed.Format(time.RFC3339Nano),
-		}, false), nil, nil
+		out := map[string]any{"device_id": args.DeviceID, "observed_at": observed.Format(time.RFC3339Nano)}
+		putCapabilities(out, caps)
+		return result(out, false), nil, nil
 	})
 	registerExecuteTool(m, h, reg)
 	operation.Register(reg, m, operation.Spec{Name: "desktop.capture", Effect: operation.Action, Version: "1", Requires: []string{"online", "desktop.capture"}}, &mcp.Tool{Name: "capture_screen", Description: "Capture an explicitly owner-authorized interactive desktop on a device advertising desktop.capture. Returns JPEG and physical-pixel geometry; a headless device returns a structured unavailable error."}, func(ctx context.Context, req *mcp.CallToolRequest, args captureArgs) (*mcp.CallToolResult, any, error) {

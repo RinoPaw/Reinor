@@ -17,12 +17,21 @@ func (h *hub) interact(ctx context.Context, c ui.Command) *mcp.CallToolResult {
 	}
 	h.mu.Lock()
 	a := h.agents[c.Device]
-	if a == nil || a.revoked || a.temporaryID != "" {
+	if a == nil || a.revoked {
+		h.mu.Unlock()
+		return result(&uiProblem{Code: "DEVICE_OFFLINE", Message: "device offline"}, true)
+	}
+	if a.temporaryID != "" {
 		h.mu.Unlock()
 		return fail("online permanent device required")
 	}
-	status, _ := capability.Find(a.capabilities, capability.UI)
+	desktop, p := uiRoute(a.capabilities, c.Op == "capture" && c.Package == "")
+	if p != nil {
+		h.mu.Unlock()
+		return result(p, true)
+	}
 	visual := c.Op == "act" && c.Plan.WaitRegion != nil
+	planImage := c.Op == "act" && c.Plan.Screenshot
 	if visual {
 		supported, ok := capability.Find(a.capabilities, ui.VisualFeedback)
 		if !ok || !supported.Available {
@@ -30,17 +39,13 @@ func (h *hub) interact(ctx context.Context, c ui.Command) *mcp.CallToolResult {
 			return fail("ui.visual.v1 unavailable; update Android Agent before tapping")
 		}
 	}
-	desktop, _ := capability.Find(a.capabilities, capability.DesktopCapture)
 	h.mu.Unlock()
 	data, err := json.Marshal(c)
 	if err != nil || len(data) > 32768 {
 		return fail("UI request too large")
 	}
 	f := wire.Envelope{Type: "ui_request", Data: data}
-	if !status.Available {
-		if c.Op != "capture" || !desktop.Available || c.Package != "" {
-			return fail("UI unavailable on device: " + status.Reason)
-		}
+	if desktop {
 		f = wire.Envelope{Type: "capture_screen", Width: uint32(c.MaxWidth), Quality: uint32(c.Quality)}
 	}
 	r, err := h.dispatchTarget(ctx, c.Device, f, 20*time.Second, a, nil, nil, nil)
@@ -49,6 +54,9 @@ func (h *hub) interact(ctx context.Context, c ui.Command) *mcp.CallToolResult {
 			return fail(err.Error() + ". Outcome uncertain. Observe before continuing.")
 		}
 		return fail(err.Error())
+	}
+	if !desktop && r.Type == "result" && len(r.Capabilities) > 0 {
+		h.updateUIEvidence(a, r.Capabilities)
 	}
 	if r.Error != "" {
 		return fail(r.Error)
@@ -61,17 +69,25 @@ func (h *hub) interact(ctx context.Context, c ui.Command) *mcp.CallToolResult {
 	}
 	meta["device_id"] = c.Device
 	failed := meta["error"] != nil
-	if failed && !(visual && len(r.Data) > 0 && meta["status"] == "accepted_unconfirmed") {
+	if failed && !((visual || planImage) && len(r.Data) > 0 && meta["status"] == "accepted_unconfirmed") {
 		return result(meta, true)
 	}
-	if len(r.Data) > 0 && (c.Op == "capture" || c.Screenshot || visual) {
+	if len(r.Data) > 0 && (c.Op == "capture" || c.Screenshot || visual || planImage) {
 		if r.MIMEType != "image/jpeg" || len(r.Data) < 2 || r.Data[0] != 255 || r.Data[1] != 216 {
-			return fail("invalid screenshot")
+			meta["screenshot_error"] = "INVALID_SCREENSHOT"
+			if !failed {
+				meta["error"] = "invalid screenshot"
+			}
+			return result(meta, true)
 		}
 		meta["mime_type"] = r.MIMEType
 		res := result(meta, failed)
 		res.Content = append(res.Content, &mcp.ImageContent{MIMEType: r.MIMEType, Data: r.Data})
 		return res
+	}
+	if planImage && len(r.Data) == 0 {
+		meta["error"] = "MISSING_SCREENSHOT"
+		return result(meta, true)
 	}
 	if visual && len(r.Data) == 0 {
 		meta["error"] = "missing visual feedback; observe before continuing"

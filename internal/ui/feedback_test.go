@@ -32,7 +32,7 @@ func TestPreflightAllSteps(t *testing.T) {
 	} {
 		f := samplePlan()
 		change(&f)
-		_, err := runFlow(context.Background(), f, nil)
+		_, _, err := runFlow(context.Background(), f, nil)
 		if err == nil {
 			t.Fatal("invalid flow accepted")
 		}
@@ -58,7 +58,7 @@ func TestGuardedUIFeedback(t *testing.T) {
 			defer cancel()
 			attempts := 0
 			state := f.State
-			data, err := runFlow(ctx, f, func(_ context.Context, c Command, b []byte) ([]byte, []byte, error) {
+			data, _, err := runFlow(ctx, f, func(_ context.Context, c Command, b []byte) ([]byte, []byte, error) {
 				var sent struct {
 					Expected string `json:"expected_state"`
 				}

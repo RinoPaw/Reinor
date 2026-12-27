@@ -17,6 +17,7 @@ func TestAndroidFeedback(t *testing.T) {
 	var b Bridge
 	defer b.Close()
 	const pkg = "dev.reinor.fixture"
+	var photo []byte
 	send := func(c Command) map[string]any {
 		t.Helper()
 		data, err := json.Marshal(c)
@@ -24,6 +25,7 @@ func TestAndroidFeedback(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := b.Handle(context.Background(), wire.Envelope{Data: data}, "phone")
+		photo = r.Data
 		var result map[string]any
 		if r.Error != "" || json.Unmarshal(r.Stdout, &result) != nil {
 			t.Fatalf("bridge error %s", r.Error)
@@ -63,5 +65,92 @@ func TestAndroidFeedback(t *testing.T) {
 	f.Steps[0].WaitMS = 200
 	if timeout := send(act); timeout["status"] != "accepted_unconfirmed" || timeout["completed"] != float64(0) {
 		t.Fatalf("timeout: %v", timeout)
+	}
+
+	observe := Observe{Capture: Capture{Device: "phone", Package: pkg}}
+	node := func(tree map[string]any, label string) map[string]any {
+		t.Helper()
+		nodes, _ := tree["nodes"].([]any)
+		for _, v := range nodes {
+			n := v.(map[string]any)
+			if n["text"] == label {
+				return n
+			}
+		}
+		t.Fatalf("missing fixture label, error %v", tree["error"])
+		return nil
+	}
+	base := send(observe.Command("observe"))
+	f.State = base["state"].(string)
+	oldRef := node(base, "01:25")["ref"].(string)
+	target := node(base, "Advance")["ref"].(string)
+	f.Steps = []Step{{Op: "tap", Text: "Tick", WaitText: "01:24"}}
+	if tick := send(act); tick["status"] != "completed" {
+		t.Fatalf("clock fixture: %v", tick["error"])
+	}
+	// Replay the original observation, with exactly one unrelated text change.
+	f.Steps = []Step{{Op: "tap", Ref: target, WaitGone: "Old title", WaitText: "Advance", WaitMS: 4000}}
+	stale := send(act)
+	if stale["error"] != "STALE_STATE" || stale["completed"] != float64(0) {
+		t.Fatal("unguarded drift")
+	}
+	node(stale["observation"].(map[string]any), "01:24")
+	f.Steps[0].DynamicRef = oldRef
+	f.Screenshot = true
+	page := send(act)
+	if page["status"] != "completed" || len(photo) < 2 || photo[0] != 255 || photo[1] != 216 {
+		t.Fatalf("page action: %v", page["error"])
+	}
+	last := page["observation"].(map[string]any)
+	node(last, "New title")
+	if last["revalidated"] != true || last["physical_width"] == nil || last["wait_ms"].(float64) < 700 {
+		t.Fatal("premature page match")
+	}
+	t.Logf("delayed page confirmed in %v ms, wait %v ms, JPEG %d bytes", page["elapsed_ms"], last["wait_ms"], len(photo))
+	if again := send(act); again["error"] != "STALE_STATE" || len(photo) != 0 {
+		t.Fatal("changed page accepted or image returned")
+	}
+	f.State = last["state"].(string)
+	f.Screenshot = false
+	value := strings.Repeat("中", 255) + "🧭\n" + strings.Repeat("∑x²", 25) + "尾"
+	f.Steps = []Step{{Op: "input", Editable: true, Focused: true, Class: "android.widget.EditText", Value: &value}}
+	typed := send(act)
+	if typed["status"] != "completed" {
+		t.Fatalf("focused editor: %v", typed["error"])
+	}
+	n := node(typed["observation"].(map[string]any), string([]rune(value)[:256]))
+	if n["text_truncated"] != true || n["text_length"] != float64(len([]rune(value))) {
+		t.Fatal("wrong preview length")
+	}
+	observe.ReadRef = n["ref"].(string)
+	observe.Offset = 255
+	observe.Limit = 17
+	var tail string
+	for i := 0; i < 10; i++ {
+		reply := send(observe.Command("observe"))
+		seg, ok := reply["segment"].(map[string]any)
+		if !ok || reply["nodes"] != nil {
+			t.Fatalf("segment error: %v", reply["error"])
+		}
+		tail += seg["text"].(string)
+		observe.Offset = int(seg["next_offset"].(float64))
+		if seg["done"] == true {
+			break
+		}
+	}
+	if tail != string([]rune(value)[255:]) {
+		t.Fatal("wrong Unicode tail")
+	}
+	// An edit beyond the preview must invalidate both the ref and the page.
+	f.State = typed["observation"].(map[string]any)["state"].(string)
+	value = strings.TrimSuffix(value, "尾") + "终"
+	if changed := send(act); changed["status"] != "completed" {
+		t.Fatalf("tail edit: %v", changed["error"])
+	}
+	if seg := send(observe.Command("observe")); seg["error"] != "STALE_REF" || seg["segment"] != nil {
+		t.Fatal("stale text read")
+	}
+	if replay := send(act); replay["error"] != "STALE_STATE" {
+		t.Fatal("tail edit did not change state")
 	}
 }

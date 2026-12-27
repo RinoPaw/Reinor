@@ -98,7 +98,7 @@ func visualTap(ctx context.Context, f Flow, call bridgeCall) ([]byte, []byte, er
 	f.Steps[0].WaitMS = 1 // delegate feedback to the pixel loop, not the tree
 	f2 := f
 	f2.WaitRegion = nil
-	raw, err := runFlow(ctx, f2, call)
+	raw, _, err := runFlow(ctx, f2, call)
 	if err != nil {
 		return nil, nil, err
 	}

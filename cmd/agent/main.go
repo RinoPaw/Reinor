@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -470,7 +471,13 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		fmt.Println(string(meta))
+		var probe map[string]any
+		if err := json.Unmarshal(meta, &probe); err != nil {
+			log.Fatal(err)
+		}
+		probe["capabilities"] = b.Features(context.Background())
+		payload, _ := json.Marshal(probe)
+		fmt.Println(string(payload))
 		return
 	}
 	if len(os.Args) == 1 || os.Args[1] == "run" || os.Args[1] == "status" || os.Args[1] == "doctor" {
