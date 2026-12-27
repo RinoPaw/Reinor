@@ -48,7 +48,11 @@ func fixtureReady(t *testing.T, send func(Command) map[string]any, label string)
 		switch page["error"] {
 		case nil:
 			if page["nodes"] != nil {
-				return page
+				// A cold activity can expose labels during the launch animation.
+				quiet := Observe{Capture: watch.Capture, Since: page["state"].(string), WaitMS: 400}
+				if send(quiet.Command("observe"))["unchanged"] == true {
+					return page
+				}
 			}
 		case "WAIT_TIMEOUT", "NO_ACTIVE_WINDOW", "FOREGROUND_CHANGED":
 		default:
@@ -197,7 +201,7 @@ func fixtureStructure(t *testing.T, send func(Command) map[string]any) {
 		for _, k := range []string{"text", "description"} {
 			v, _ := n[k].(string)
 			switch strings.TrimSpace(v) {
-			case "Choose", "Advance", "First page", "Second page", "Selected":
+			case "Choose", "Advance", "First page", "Second page", "Page 1", "Page 2", "Selected":
 				labels = append(labels, k+"="+strings.TrimSpace(v))
 				if v != strings.TrimSpace(v) {
 					labels = append(labels, "has-whitespace")
@@ -217,11 +221,20 @@ func TestAndroidWebForm(t *testing.T) {
 	}()
 	base := fixtureReady(t, send, "Choose")
 	w := int(base["window_id"].(float64))
-	flow := Flow{Device: "phone", Package: fixturePackage, Window: &w, State: base["state"].(string), Screenshot: true, Steps: []Step{
+	flow := Flow{Device: "phone", Package: fixturePackage, Window: &w, State: base["state"].(string), Screenshot: true}
+	act := Command{Request: Request{Device: flow.Device}, Op: "act", Plan: &flow}
+	// Never treat an unavailable label as evidence that it disappeared.
+	flow.Steps = []Step{{Op: "tap", Text: "Advance", WaitGone: "Missing title", WaitText: "Page 2"}}
+	if got := send(act); got["error"] != "OLD_LABEL_NOT_FOUND" || got["completed"] != float64(0) || len(*photo) != 0 {
+		t.Fatalf("missing title guard: %v, completed %v", got["error"], got["completed"])
+	}
+	// Chromium can omit plain headings. Confirm the changing page navigation
+	// control while the Advance button remains in place on both pages.
+	flow.Steps = []Step{
 		{Op: "tap", Text: "Choose", WaitGone: "Choose", WaitText: "Selected", WaitMS: 4000},
-		{Op: "tap", Text: "Advance", WaitGone: "First page", WaitText: "Second page", WaitMS: 4000},
-	}}
-	r := send(Command{Request: Request{Device: flow.Device}, Op: "act", Plan: &flow})
+		{Op: "tap", Text: "Advance", WaitGone: "Page 1", WaitText: "Page 2", WaitMS: 4000},
+	}
+	r := send(act)
 	if r["status"] != "completed" || r["completed"] != float64(2) || len(*photo) == 0 {
 		t.Fatalf("WebView steps: %v, status: %v, error: %v", r["completed"], r["status"], r["error"])
 	}

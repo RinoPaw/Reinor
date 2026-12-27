@@ -97,7 +97,11 @@ No background screen recording or model service is required.
 
 For a transition, set `wait_gone` to an exact visible old title. It must
 exist before dispatch, then disappear while `wait_text` or `wait_id` matches.
-Use a specific new title when possible. An old title disappearing into a
+Use a specific new title when possible. Confirm the old label is actually in
+the observed nodes. A WebView may expose page controls and omit the heading.
+In that case use the observed page number, or use a separate visual step if
+no page-specific label is available. An absent old label returns
+`OLD_LABEL_NOT_FOUND` before dispatch. An old title disappearing into a
 loader with a persistent button cannot prove that new content is ready.
 Add `"screenshot":true` to the plan for one final full JPEG on success or
 a final-step wait timeout in the same window. Use the observation's physical

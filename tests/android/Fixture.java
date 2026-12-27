@@ -17,11 +17,12 @@ public final class Fixture extends Activity {
             setContentView(web);
             web.loadDataWithBaseURL(null,
                 "<meta name='viewport' content='width=device-width'>" +
-                "<main><h1 id='heading' aria-live='polite' aria-label='First page'>First page</h1>" +
+                "<main><h1 id='heading'>First page</h1>" +
+                "<nav><button id='page' aria-current='page'>Page 1</button></nav>" +
                 "<button onclick=\"this.textContent='Selected'\">Choose</button>" +
                 "<button onclick=\"this.style.background='green';setTimeout(function(){" +
-                "var h=document.getElementById('heading');h.textContent='Second page';" +
-                "h.setAttribute('aria-label','Second page')},800)\">Advance</button></main>",
+                "document.getElementById('heading').textContent='Second page';" +
+                "document.getElementById('page').textContent='Page 2'},800)\">Advance</button></main>",
                 "text/html","UTF-8",null);
             return;
         }
