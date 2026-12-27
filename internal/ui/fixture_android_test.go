@@ -184,12 +184,41 @@ func TestAndroidFeedback(t *testing.T) {
 	}
 }
 
+// Log only class, flags and matches against public test labels. Never dump
+// arbitrary text, node references or screen pixels to the CI log.
+func fixtureStructure(t *testing.T, send func(Command) map[string]any) {
+	t.Helper()
+	r := send((Observe{Capture: Capture{Device: "phone", Package: fixturePackage}}).Command("observe"))
+	nodes, _ := r["nodes"].([]any)
+	t.Logf("fixture nodes: %d, observation error: %v", len(nodes), r["error"])
+	for _, raw := range nodes {
+		n := raw.(map[string]any)
+		var labels []string
+		for _, k := range []string{"text", "description"} {
+			v, _ := n[k].(string)
+			switch strings.TrimSpace(v) {
+			case "Choose", "Advance", "First page", "Second page", "Selected":
+				labels = append(labels, k+"="+strings.TrimSpace(v))
+				if v != strings.TrimSpace(v) {
+					labels = append(labels, "has-whitespace")
+				}
+			}
+		}
+		t.Logf("class %v clickable %v length %v matches %v", n["class"], n["clickable"], n["text_length"], labels)
+	}
+}
+
 func TestAndroidWebForm(t *testing.T) {
 	send, photo := fixture(t)
-	base := fixtureReady(t, send, "First page")
+	defer func() {
+		if t.Failed() {
+			fixtureStructure(t, send)
+		}
+	}()
+	base := fixtureReady(t, send, "Choose")
 	w := int(base["window_id"].(float64))
 	flow := Flow{Device: "phone", Package: fixturePackage, Window: &w, State: base["state"].(string), Screenshot: true, Steps: []Step{
-		{Op: "tap", Text: "Choose", WaitGone: "Ready", WaitText: "Selected", WaitMS: 4000},
+		{Op: "tap", Text: "Choose", WaitGone: "Choose", WaitText: "Selected", WaitMS: 4000},
 		{Op: "tap", Text: "Advance", WaitGone: "First page", WaitText: "Second page", WaitMS: 4000},
 	}}
 	r := send(Command{Request: Request{Device: flow.Device}, Op: "act", Plan: &flow})
