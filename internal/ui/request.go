@@ -10,6 +10,15 @@ import (
 )
 
 type Request struct {
+	Ref        string  `json:"ref,omitempty" jsonschema:"Exact node reference from the last observation."`
+	Class      string  `json:"class,omitempty"`
+	Editable   bool    `json:"editable,omitempty"`
+	Focused    bool    `json:"focused,omitempty"`
+	DynamicRef string  `json:"dynamic_ref,omitempty" jsonschema:"First step with ref only. Permit only text changes on this separate static leaf. Requires a content transition."`
+	WaitGone   string  `json:"wait_gone,omitempty" jsonschema:"Old visible label that must disappear. Combine with wait_text or wait_id."`
+	ReadRef    string  `json:"read_ref,omitempty" jsonschema:"Read a text segment from this exact current non-password node. Requires package."`
+	Offset     int     `json:"offset,omitempty" jsonschema:"Zero-based Unicode code point offset."`
+	Limit      int     `json:"limit,omitempty" jsonschema:"1..1024 code points. Default 256."`
 	Since      string  `json:"since,omitempty"`
 	Device     string  `json:"device_id"`
 	Package    string  `json:"package,omitempty" jsonschema:"Expected foreground package from ui.observe"`
@@ -36,6 +45,10 @@ type Command struct {
 	Plan *Flow  `json:"plan,omitempty"`
 }
 
+func (c Command) hasSelector() bool {
+	return c.Text != "" || c.Resource != "" || c.Ref != "" || c.Class != "" || c.Editable || c.Focused
+}
+
 func (c Command) Validate() error {
 	if c.Op == "act" {
 		if c.Plan == nil || c.Device != c.Plan.Device {
@@ -56,7 +69,21 @@ func (c Command) Validate() error {
 	if c.WaitMS < 0 || c.WaitMS > 10000 || c.Op == "observe" && !wait && c.Since == "" && c.WaitMS != 0 {
 		return errors.New("wait_ms requires a condition and must be 0..10000")
 	}
-	selector := c.Text != "" || c.Resource != ""
+	if c.ReadRef != "" || c.Offset != 0 || c.Limit != 0 {
+		if c.Op != "observe" || c.Package == "" || !nodeRef.MatchString(c.ReadRef) || c.Offset < 0 || c.Offset > 2147483647 || c.Limit < 0 || c.Limit > 1024 || wait || c.Since != "" || c.Screenshot {
+			return errors.New("read_ref requires package, offset >= 0, limit <= 1024 and no screenshot or wait")
+		}
+	}
+	if len(c.Class) > 255 || c.Ref != "" && !nodeRef.MatchString(c.Ref) {
+		return errors.New("invalid node class or ref")
+	}
+	if c.WaitGone != "" && (len(c.WaitGone) > 1024 || !wait || c.WaitText == c.WaitGone || c.Op == "observe" || c.Op == "capture") {
+		return errors.New("wait_gone requires a distinct positive action condition")
+	}
+	if c.DynamicRef != "" && (!nodeRef.MatchString(c.DynamicRef) || c.Ref == "" || c.Ref == c.DynamicRef || !wait || (c.Op != "tap" && c.Op != "input")) {
+		return errors.New("dynamic_ref requires a separate target ref and an explicit content condition")
+	}
+	selector := c.hasSelector()
 	point := c.X != nil || c.Y != nil
 	for _, n := range []*int{c.X, c.Y, c.ToX, c.ToY} {
 		if n != nil && (*n < 0 || *n > 32767) {
@@ -104,8 +131,8 @@ func (c Command) Validate() error {
 	return nil
 }
 
-func (b *Bridge) Handle(ctx context.Context, f wire.Envelope, device string) wire.Envelope {
-	r := wire.Envelope{Type: "result", TaskID: f.TaskID}
+func (b *Bridge) Handle(ctx context.Context, f wire.Envelope, device string) (r wire.Envelope) {
+	r = wire.Envelope{Type: "result", TaskID: f.TaskID}
 	var c Command
 	if len(f.Data) > 32768 || json.Unmarshal(f.Data, &c) != nil || c.Device != device {
 		r.Error = "invalid UI request"
@@ -115,6 +142,7 @@ func (b *Bridge) Handle(ctx context.Context, f wire.Envelope, device string) wir
 		r.Error = "invalid UI request"
 		return r
 	}
+	defer func() { r.Capabilities = b.measurements() }()
 	if c.Op == "act" {
 		ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
 		defer cancel()
@@ -126,11 +154,11 @@ func (b *Bridge) Handle(ctx context.Context, f wire.Envelope, device string) wir
 		}
 		if c.Plan.WaitRegion != nil {
 			r.Stdout, r.Data, err = visualTap(ctx, *c.Plan, call)
-			if len(r.Data) > 0 {
-				r.MIMEType = "image/jpeg"
-			}
 		} else {
-			r.Stdout, err = runFlow(ctx, *c.Plan, call)
+			r.Stdout, r.Data, err = runFlow(ctx, *c.Plan, call)
+		}
+		if len(r.Data) > 0 {
+			r.MIMEType = "image/jpeg"
 		}
 		if err != nil {
 			r.Error = err.Error()

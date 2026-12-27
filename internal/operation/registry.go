@@ -21,6 +21,8 @@ const (
 )
 
 type Definition struct {
+	// Device-specific diagnostics are added to a copy only, outside the operation revision.
+	Details     any                `json:"details,omitempty"`
 	Name        string             `json:"name"`
 	Revision    string             `json:"revision"`
 	Description string             `json:"description"`
@@ -42,7 +44,7 @@ type entry struct {
 	nativeName string
 	call       mcp.ToolHandler
 }
-type Availability func(spec Definition, device string) (bool, string)
+type Availability func(spec *Definition, device string) (bool, string)
 type Registry struct {
 	entries      map[string]entry
 	native       bool
@@ -148,7 +150,7 @@ func (r *Registry) Discover(args DiscoverArgs) []Definition {
 			d.InputSchema = nil
 		}
 		if args.DeviceID != "" && len(d.Requires) > 0 && r.availability != nil {
-			available, reason := r.availability(d, args.DeviceID)
+			available, reason := r.availability(&d, args.DeviceID)
 			d.Available = &available
 			d.Reason = reason
 		}
