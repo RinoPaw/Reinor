@@ -10,6 +10,21 @@ import android.widget.TextView;
 public final class Fixture extends Activity {
     public void onCreate(Bundle state) {
         super.onCreate(state);
+        if ("web".equals(getIntent().getStringExtra("mode"))) {
+            // Local HTML only. The fixture has no Internet permission.
+            android.webkit.WebView web = new android.webkit.WebView(this);
+            web.getSettings().setJavaScriptEnabled(true);
+            setContentView(web);
+            web.loadDataWithBaseURL(null,
+                "<meta name='viewport' content='width=device-width'>" +
+                "<p id='heading'>First page</p>" +
+                "<button onclick=\"document.getElementById('label').textContent='Selected'\">Choose</button>" +
+                "<p id='label'>Ready</p>" +
+                "<button onclick=\"this.style.background='green';setTimeout(function(){" +
+                "document.getElementById('heading').textContent='Second page'},800)\">Advance</button>",
+                "text/html","UTF-8",null);
+            return;
+        }
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         Button button = new Button(this);
@@ -29,7 +44,9 @@ public final class Fixture extends Activity {
         Button tick = new Button(this);
         tick.setAllCaps(false);
         tick.setText("Tick");
-        tick.setOnClickListener(v -> clock.setText("01:24"));
+        tick.setOnClickListener(new android.view.View.OnClickListener() {
+            public void onClick(android.view.View v) { clock.setText("01:24"); }
+        });
         panel.addView(clock);
         panel.addView(tick);
 
@@ -38,9 +55,13 @@ public final class Fixture extends Activity {
         final Button next = new Button(this);
         next.setAllCaps(false);
         next.setText("Advance");
-        next.setOnClickListener(v -> {
-            next.setSelected(true);
-            page.postDelayed(() -> page.setText("New title"),800);
+        next.setOnClickListener(new android.view.View.OnClickListener() {
+            public void onClick(android.view.View v) {
+                next.setSelected(true);
+                page.postDelayed(new Runnable() {
+                    public void run() { page.setText("New title"); }
+                },800);
+            }
         });
         panel.addView(page);
         panel.addView(next);

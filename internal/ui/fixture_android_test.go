@@ -10,13 +10,12 @@ import (
 	"github.com/RinoPaw/Reinor/internal/wire"
 )
 
-func TestAndroidFeedback(t *testing.T) {
+func fixture(t *testing.T) (func(Command) map[string]any, *[]byte) {
 	if os.Getenv("REINOR_FIXTURE") != "1" {
 		t.Skip("requires the disposable Android fixture")
 	}
 	var b Bridge
-	defer b.Close()
-	const pkg = "dev.reinor.fixture"
+	t.Cleanup(b.Close)
 	var photo []byte
 	send := func(c Command) map[string]any {
 		t.Helper()
@@ -32,6 +31,14 @@ func TestAndroidFeedback(t *testing.T) {
 		}
 		return result
 	}
+	return send, &photo
+}
+
+const fixturePackage = "dev.reinor.fixture"
+
+func TestAndroidFeedback(t *testing.T) {
+	send, photo := fixture(t)
+	const pkg = fixturePackage
 	watch := Observe{Capture: Capture{Device: "phone", Package: pkg}}
 	initial := send(watch.Command("observe"))
 	if initial["error"] != nil || initial["nodes"] == nil {
@@ -50,12 +57,12 @@ func TestAndroidFeedback(t *testing.T) {
 	}}
 	act := Command{Request: Request{Device: "phone"}, Op: "act", Plan: &f}
 	if got := send(act); got["error"] != "STALE_STATE" || got["completed"] != float64(0) {
-		t.Fatalf("stale action: %v", got)
+		t.Fatalf("stale action error: %v, completed: %v", got["error"], got["completed"])
 	}
 	f.State = watch.Since
 	got := send(act)
 	if got["status"] != "completed" || got["completed"] != float64(2) {
-		t.Fatalf("two-step plan: %v", got)
+		t.Fatalf("two-step plan error: %v, completed: %v", got["error"], got["completed"])
 	}
 	t.Logf("two verified taps in %v ms, steps %v", got["elapsed_ms"], got["step_ms"])
 	if replay := send(act); replay["error"] != "STALE_STATE" {
@@ -64,7 +71,7 @@ func TestAndroidFeedback(t *testing.T) {
 	f.State = got["observation"].(map[string]any)["state"].(string)
 	f.Steps[0].WaitMS = 200
 	if timeout := send(act); timeout["status"] != "accepted_unconfirmed" || timeout["completed"] != float64(0) {
-		t.Fatalf("timeout: %v", timeout)
+		t.Fatalf("timeout code: %v, completed: %v", timeout["error"], timeout["completed"])
 	}
 
 	observe := Observe{Capture: Capture{Device: "phone", Package: pkg}}
@@ -98,7 +105,7 @@ func TestAndroidFeedback(t *testing.T) {
 	f.Steps[0].DynamicRef = oldRef
 	f.Screenshot = true
 	page := send(act)
-	if page["status"] != "completed" || len(photo) < 2 || photo[0] != 255 || photo[1] != 216 {
+	if page["status"] != "completed" || len(*photo) < 2 || (*photo)[0] != 255 || (*photo)[1] != 216 {
 		t.Fatalf("page action: %v", page["error"])
 	}
 	last := page["observation"].(map[string]any)
@@ -106,8 +113,8 @@ func TestAndroidFeedback(t *testing.T) {
 	if last["revalidated"] != true || last["physical_width"] == nil || last["wait_ms"].(float64) < 700 {
 		t.Fatal("premature page match")
 	}
-	t.Logf("delayed page confirmed in %v ms, wait %v ms, JPEG %d bytes", page["elapsed_ms"], last["wait_ms"], len(photo))
-	if again := send(act); again["error"] != "STALE_STATE" || len(photo) != 0 {
+	t.Logf("delayed page confirmed in %v ms, wait %v ms, JPEG %d bytes", page["elapsed_ms"], last["wait_ms"], len(*photo))
+	if again := send(act); again["error"] != "STALE_STATE" || len(*photo) != 0 {
 		t.Fatal("changed page accepted or image returned")
 	}
 	f.State = last["state"].(string)
@@ -153,4 +160,23 @@ func TestAndroidFeedback(t *testing.T) {
 	if replay := send(act); replay["error"] != "STALE_STATE" {
 		t.Fatal("tail edit did not change state")
 	}
+}
+
+func TestAndroidWebForm(t *testing.T) {
+	send, photo := fixture(t)
+	observe := Observe{Capture: Capture{Device: "phone", Package: fixturePackage}, WaitText: "First page", WaitMS: 6000}
+	base := send(observe.Command("observe"))
+	if base["error"] != nil {
+		t.Fatalf("WebView observation: %v", base["error"])
+	}
+	w := int(base["window_id"].(float64))
+	flow := Flow{Device: "phone", Package: fixturePackage, Window: &w, State: base["state"].(string), Screenshot: true, Steps: []Step{
+		{Op: "tap", Text: "Choose", WaitGone: "Ready", WaitText: "Selected", WaitMS: 4000},
+		{Op: "tap", Text: "Advance", WaitGone: "First page", WaitText: "Second page", WaitMS: 4000},
+	}}
+	r := send(Command{Request: Request{Device: flow.Device}, Op: "act", Plan: &flow})
+	if r["status"] != "completed" || r["completed"] != float64(2) || len(*photo) == 0 {
+		t.Fatalf("WebView steps: %v, status: %v, error: %v", r["completed"], r["status"], r["error"])
+	}
+	t.Logf("WebView form confirmed in %v ms, steps %v, waits %v, JPEG %d bytes", r["elapsed_ms"], r["step_ms"], r["wait_ms"], len(*photo))
 }

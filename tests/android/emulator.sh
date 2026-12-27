@@ -40,3 +40,7 @@ adb shell chmod 700 /data/local/tmp/ui-test
 adb shell am start -W -n dev.reinor.fixture/.Fixture
 sleep 2
 adb shell 'cd /data/local/tmp && REINOR_FIXTURE=1 ./ui-test -test.v -test.run TestAndroidFeedback -test.timeout 40s'
+adb shell am force-stop dev.reinor.fixture
+adb shell am start -W -n dev.reinor.fixture/.Fixture --es mode web
+sleep 2
+adb shell 'cd /data/local/tmp && REINOR_FIXTURE=1 ./ui-test -test.v -test.run TestAndroidWebForm -test.timeout 40s'
