@@ -32,8 +32,13 @@ CGO_ENABLED=1 GOOS=android GOARCH=amd64 CC="$sdk/ndk/28.2.13676358/toolchains/ll
 kill -0 "$pid"
 timeout 90 adb wait-for-device
 timeout 180 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
-adb shell input keyevent KEYCODE_WAKEUP
-adb shell wm dismiss-keyguard
+# Only the disposable AVD is affected. Keep the display on across all three
+# launches. The fixture's 800 ms content timers still run in real time.
+adb shell svc power stayon true
+adb shell settings put system screen_off_timeout 600000
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
 adb install "$out/test.apk"
 adb push "$out/ui-test" /data/local/tmp/ui-test
 adb shell chmod 700 /data/local/tmp/ui-test
@@ -47,6 +52,7 @@ run_fixture() {
   if ! adb shell "cd /data/local/tmp && REINOR_FIXTURE=1 ./ui-test -test.v -test.run ^$2$ -test.timeout 50s"; then
     result=1
     adb shell dumpsys window | grep -E 'mCurrentFocus=|mFocusedApp=|mTopFocusedDisplayId=' || true
+    adb shell dumpsys power | grep -E 'mWakefulness=|Display Power:' || true
     adb logcat -d -b crash -t 20 || true
   fi
 }

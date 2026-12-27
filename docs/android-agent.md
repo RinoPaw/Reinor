@@ -120,7 +120,9 @@ match is required. Example for an editor with duplicate blank labels:
 {"op":"input","class":"android.widget.EditText","editable":true,"focused":true,"value":"Example"}
 ```
 
-By default any tree change stops dispatch. On a same-window `STALE_STATE`,
+On Android 14 and newer the bridge clears its UiAutomation node cache before
+an observation or action, and when a feedback poll gets no event or candidate.
+This only refreshes reads. By default any tree change stops dispatch. On a same-window `STALE_STATE`,
 inspect the returned observation. Only the first selector step may supply
 `dynamic_ref`, copied from one other passive text leaf such as a countdown.
 This requires a target `ref` and a newly satisfied wait condition. The bridge

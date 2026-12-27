@@ -67,6 +67,11 @@ func fixtureReady(t *testing.T, send func(Command) map[string]any, label string)
 
 func TestAndroidFeedback(t *testing.T) {
 	send, photo := fixture(t)
+	defer func() {
+		if t.Failed() {
+			fixtureStructure(t, send)
+		}
+	}()
 	const pkg = fixturePackage
 	watch := Observe{Capture: Capture{Device: "phone", Package: pkg}}
 	initial := fixtureReady(t, send, "Next")
@@ -210,7 +215,7 @@ func fixtureStructure(t *testing.T, send func(Command) map[string]any) {
 		for _, k := range []string{"text", "description"} {
 			v, _ := n[k].(string)
 			switch strings.TrimSpace(v) {
-			case "Choose", "Advance", "First page", "Second page", "Page 1", "Page 2", "Selected":
+			case "Choose", "Advance", "First page", "Second page", "Page 1", "Page 2", "Selected", "Next", "Old title", "New title", "Tick", "Duplicate":
 				labels = append(labels, k+"="+strings.TrimSpace(v))
 				if v != strings.TrimSpace(v) {
 					labels = append(labels, "has-whitespace")

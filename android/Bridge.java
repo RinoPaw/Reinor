@@ -49,6 +49,11 @@ public final class Bridge {
     private static String str(CharSequence s) {
         return prefix(full(s),256);
     }
+    // Invalidate only this automation client's node cache on Android 14+.
+    // Accessibility events can be absent while a window is first attached.
+    private static void refreshNodes() {
+        if (android.os.Build.VERSION.SDK_INT>=34) ui.clearCache();
+    }
     private static AccessibilityNodeInfo root(String pkg) throws Exception {
         AccessibilityNodeInfo n = ui.getRootInActiveWindow();
         check(n != null, "NO_ACTIVE_WINDOW");
@@ -309,9 +314,13 @@ public final class Bridge {
                 }
             }
             long delay = candidate == null ? 250 : Math.max(1,80-(now-first));
+            boolean idle;
             synchronized (events) {
                 if (generation == rev) events.wait(Math.max(1,Math.min(delay,end-now)));
+                idle=generation==rev;
             }
+            // The bounded poll should not keep sampling the same cached tree.
+            if (idle && candidate==null) refreshNodes();
         }
     }
 
@@ -341,6 +350,7 @@ public final class Bridge {
             out.put("uid",android.os.Process.myUid()).put("sdk",android.os.Build.VERSION.SDK_INT);
             return null;
         }
+        if (!op.equals("capture")) refreshNodes();
         AccessibilityNodeInfo r=root(pkg);
         String foreground=str(r.getPackageName());
         int win=r.getWindowId();
