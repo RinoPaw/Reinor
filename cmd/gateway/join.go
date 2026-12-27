@@ -195,7 +195,7 @@ func (s *joinStore) submitTemporaryWithDuration(device, osName string, duration 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, prior := range s.records {
-		if prior.DeviceID == device && (prior.State == "pending" && (prior.Mode != "temporary" || now.Before(prior.ExpiresAt)) || prior.State == "approved" && (prior.Mode != "temporary" || now.Before(prior.ExpiresAt))) {
+		if prior.DeviceID == device && (prior.State == "pending" && !prior.expired(now) || prior.State == "approved" && (prior.Mode != "temporary" || now.Before(prior.ExpiresAt))) {
 			return joinRecord{}, "", errors.New("temporary device ID already in use")
 		}
 	}
@@ -260,6 +260,9 @@ func (s *joinStore) list() []joinRecord {
 	defer s.mu.Unlock()
 	out := []joinRecord{}
 	for _, r := range s.records {
+		if r.State != "pending" || r.expired(time.Now()) {
+			continue
+		}
 		r.TicketHash = ""
 		out = append(out, r)
 	}
@@ -276,8 +279,8 @@ func (s *joinStore) decide(id string, approve bool) (joinRecord, error) {
 	if current.State != "pending" {
 		return joinRecord{}, errors.New("request already decided")
 	}
-	if current.Mode == "temporary" && !time.Now().Before(current.ExpiresAt) {
-		return joinRecord{}, errors.New("temporary join request expired")
+	if current.expired(time.Now()) {
+		return joinRecord{}, errors.New("join request expired")
 	}
 	next := make(map[string]joinRecord, len(s.records))
 	for k, v := range s.records {
@@ -316,7 +319,7 @@ func (s *joinStore) status(id, ticket string) (joinRecord, error) {
 	if !ok || len(ticket) < 32 || !equalHash(rec.TicketHash, ticketHash(ticket)) {
 		return joinRecord{}, errors.New("unknown request or ticket")
 	}
-	if rec.Mode == "temporary" && !time.Now().Before(rec.ExpiresAt) {
+	if rec.expired(time.Now()) {
 		rec.State = "expired"
 	}
 	rec.TicketHash = ""
@@ -330,7 +333,7 @@ func (s *joinStore) resume(device, ticket string) (joinRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, rec := range s.records {
-		if rec.DeviceID == device && rec.Mode != "temporary" && equalHash(rec.TicketHash, digest) && (rec.State == "pending" || rec.State == "approved") {
+		if !rec.expired(time.Now()) && rec.DeviceID == device && rec.Mode != "temporary" && equalHash(rec.TicketHash, digest) && (rec.State == "pending" || rec.State == "approved") {
 			rec.TicketHash = ""
 			return rec, nil
 		}
@@ -410,11 +413,17 @@ func registerJoinTools(server *mcp.Server, s *joinStore, h *hub, reg *operation.
 	listHandler := func(_ context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
 		return result(s.list(), false), nil, nil
 	}
-	operation.Register(reg, server, operation.Spec{Name: "enrollment.list", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "list_join_requests", Description: "List pending and decided device connection requests."}, listHandler)
+	operation.Register(reg, server, operation.Spec{Name: "enrollment.list", Effect: operation.Read, Version: "2"}, &mcp.Tool{Name: "list_join_requests", Description: "List only actionable device connection requests."}, listHandler)
 	operation.Register(reg, server, operation.Spec{Name: "enrollment.approve", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "approve_join_request", Description: "Approve a pending device request. The PC can then connect to Gateway."}, func(_ context.Context, _ *mcp.CallToolRequest, args joinAction) (*mcp.CallToolResult, any, error) {
 		rec, err := s.decide(args.RequestID, true)
 		if err != nil {
 			return result(map[string]string{"error": err.Error()}, true), nil, nil
+		}
+		if rec.Mode != "temporary" && h != nil {
+			h.mu.Lock()
+			h.remember(rec.DeviceID, rec.OS)
+			h.persist()
+			h.mu.Unlock()
 		}
 		return result(map[string]string{"request_id": rec.ID, "device_id": rec.DeviceID, "state": rec.State}, false), nil, nil
 	})

@@ -7,6 +7,7 @@ import (
 	"github.com/RinoPaw/Reinor/internal/ui"
 	"github.com/RinoPaw/Reinor/internal/wire"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"log"
 	"time"
 )
 
@@ -69,6 +70,7 @@ func (h *hub) interact(ctx context.Context, c ui.Command) *mcp.CallToolResult {
 	}
 	meta["device_id"] = c.Device
 	failed := meta["error"] != nil
+	log.Printf("ui device=%s op=%s failed=%t", c.Device, c.Op, failed)
 	if failed && !((visual || planImage) && len(r.Data) > 0 && meta["status"] == "accepted_unconfirmed") {
 		return result(meta, true)
 	}

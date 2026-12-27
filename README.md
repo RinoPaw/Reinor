@@ -6,6 +6,8 @@ Reinor is a standalone **Model Context Protocol (MCP)** application for managing
 
 **Boundary:** Yggdrasil, LAN, Tailscale, or a conventional HTTPS network may provide connectivity. Reinor does not implement the network itself, and the network must continue working if Reinor is stopped or removed.
 
+[Device inventory, signed upgrades, Windows UI and browser setup](docs/managed-devices.md)
+
 ## What belongs here
 
 - MCP tools and their authorization boundary.

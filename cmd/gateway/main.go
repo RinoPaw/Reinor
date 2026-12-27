@@ -89,11 +89,12 @@ type pending struct {
 	progress chan wire.Envelope
 }
 type hub struct {
-	mu      sync.Mutex
-	agents  map[string]*agent
-	pending map[string]pending
-	known   map[string]string
-	stats   map[string]*connectionStats
+	inventory *inventory
+	mu        sync.Mutex
+	agents    map[string]*agent
+	pending   map[string]pending
+	known     map[string]string
+	stats     map[string]*connectionStats
 }
 
 func newHub() *hub {
@@ -109,7 +110,7 @@ func (h *hub) register(a *agent) {
 	if s == nil {
 		s = &connectionStats{}
 		h.stats[a.id] = s
-	} else {
+	} else if !s.seen.IsZero() {
 		s.reconnects++
 	}
 	if old != nil {
@@ -120,6 +121,10 @@ func (h *hub) register(a *agent) {
 	s.seen = time.Now().UTC()
 	h.agents[a.id] = a
 	h.known[a.id] = a.os
+	if a.temporaryID == "" {
+		h.remember(a.id, a.os)
+		h.persist()
+	}
 	h.mu.Unlock()
 	if old != nil {
 		_ = old.conn.Close(websocket.StatusPolicyViolation, "device reconnected")
@@ -131,6 +136,9 @@ func (h *hub) remove(a *agent) {
 	h.mu.Lock()
 	if h.agents[a.id] == a {
 		delete(h.agents, a.id)
+		if a.temporaryID == "" {
+			h.event(a.id, "offline", "", "")
+		}
 		if s := h.stats[a.id]; s != nil {
 			s.disconnected = time.Now().UTC()
 			s.cause = "transport_closed"
@@ -139,6 +147,10 @@ func (h *hub) remove(a *agent) {
 			}
 		}
 	}
+	if a.temporaryID != "" && h.agents[a.id] == nil {
+		delete(h.known, a.id)
+	}
+	h.persist()
 	for id, p := range h.pending {
 		if p.agent == a {
 			select {
@@ -186,8 +198,14 @@ func (h *hub) list() []map[string]any {
 			item["capabilities_observed_at"] = a.capObserved.UTC().Format(time.RFC3339Nano)
 			item["file_transfer"] = a.fileTransfer
 		}
+		for k, v := range h.healthLocked(id) {
+			if _, exists := item[k]; !exists {
+				item[k] = v
+			}
+		}
 		arr = append(arr, item)
 	}
+	sortDevices(arr)
 	return arr
 }
 func (h *hub) completed(a *agent, v wire.Envelope) {
@@ -272,7 +290,7 @@ func (h *hub) capture(ctx context.Context, deviceID string, maxWidth, quality ui
 func (h *hub) dispatch(ctx context.Context, deviceID string, request wire.Envelope, timeout time.Duration) (wire.Envelope, error) {
 	return h.dispatchTarget(ctx, deviceID, request, timeout, nil, nil, nil, nil)
 }
-func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.Envelope, timeout time.Duration, expected *agent, cancelTask <-chan struct{}, onDispatch func() error, onProgress func(wire.Envelope)) (wire.Envelope, error) {
+func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.Envelope, timeout time.Duration, expected *agent, cancelTask <-chan struct{}, onDispatch func() error, onProgress func(wire.Envelope)) (out wire.Envelope, dispatchErr error) {
 	if !validDeviceID.MatchString(deviceID) {
 		return wire.Envelope{}, errors.New("invalid device_id")
 	}
@@ -405,6 +423,9 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 	// Cancelling a WebSocket write would close the shared connection. Once
 	// committed to sending, use an independent deadline and cancel by ID.
 	writeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if request.Type == "execute" || request.Type == "execute_task" {
+		defer func() { h.commandResult(deviceID, dispatchErr == nil && out.Error == "" && out.ExitCode == 0) }()
+	}
 	err = a.send(writeCtx, request)
 	cancel()
 	if err != nil {
@@ -419,7 +440,7 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 		detached = true
 		go func() {
 			defer cleanup()
-			if !cancelSent && (request.Type == "execute" || request.Type == "execute_task" || request.Type == "ui_request" || required != "") {
+			if !cancelSent && (request.Type == "execute" || request.Type == "execute_task" || request.Type == "ui_request" || request.Type == "managed" || required != "") {
 				if err := a.cancelCommand(id); err != nil {
 					log.Printf("cancel delivery failed device=%s task=%s: %v", deviceID, id, err)
 				}
@@ -523,6 +544,11 @@ func (h *hub) serveAgent(w http.ResponseWriter, r *http.Request, token string, j
 		a.temporaryExpiresAt = authorization.ExpiresAt
 	}
 	h.register(a)
+	if _, managed := capability.Find(statuses, "update.signed.v1"); managed {
+		ack, stop := context.WithTimeout(ctx, 3*time.Second)
+		_ = a.send(ack, wire.Envelope{Type: "registered"})
+		stop()
+	}
 	defer func() { h.remove(a); _ = c.CloseNow() }()
 	if a.temporaryID != "" {
 		timer := time.AfterFunc(time.Until(a.temporaryExpiresAt), func() { h.dropTemporary(a.temporaryID) })
@@ -650,7 +676,7 @@ func main() {
 		log.Fatal("invalid REINOR_MCP_MODE")
 	}
 	reg := operation.New(mode == "dual", h.operationAvailability)
-	operation.Register(reg, m, operation.Spec{Name: "device.list", Effect: operation.Read, Version: "2"}, &mcp.Tool{Name: "list_devices", Description: "List online Reinor devices."}, func(ctx context.Context, req *mcp.CallToolRequest, args noArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "device.list", Effect: operation.Read, Version: "3"}, &mcp.Tool{Name: "list_devices", Description: "List known online and offline devices, display names, last seen and 24h command success."}, func(ctx context.Context, req *mcp.CallToolRequest, args noArgs) (*mcp.CallToolResult, any, error) {
 		return result(h.list(), false), nil, nil
 	})
 	operation.Register(reg, m, operation.Spec{Name: "device.capabilities", Effect: operation.Read, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "get_device_capabilities", Description: "Probe device capabilities now; support and availability are separate and can change after login."}, func(ctx context.Context, req *mcp.CallToolRequest, args deviceArgs) (*mcp.CallToolResult, any, error) {
@@ -698,6 +724,9 @@ func main() {
 	})
 	registerUI(m, h, reg)
 	registerHealth(m, h, reg)
+	registerUpgrade(m, h, reg)
+	registerRollout(m, h, reg)
+	registerInteraction(m, h, reg)
 	handler := newMCPHandler(m)
 	joinDB := gatewayEnv("REINOR_JOIN_DB")
 	if joinDB == "" {
@@ -711,6 +740,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("open local OAuth: %v", err)
 	}
+	if e := h.loadInventory(joinDB+".devices", joins); e != nil {
+		log.Fatal(e)
+	}
+	go h.checkpoint()
+	registerInventory(m, h, reg)
 	registerJoinTools(m, joins, h, reg)
 	registerFileTools(m, h, reg)
 	tasks, err := task.Open(joinDB + ".tasks")
@@ -726,6 +760,9 @@ func main() {
 	// preserves the existing owner bearer token for legacy local integrations.
 	reg.Install(m)
 	login.InstallRoutes(mux)
+	for _, path := range []string{"GET /devices", "GET /devices.json"} {
+		mux.Handle(path, login.Protect(http.HandlerFunc(h.dashboard)))
+	}
 	mux.Handle("/mcp", login.Protect(handler))
 	joinRoutes(mux, joins)
 	mux.HandleFunc("/agent/ws", func(w http.ResponseWriter, r *http.Request) { h.serveAgent(w, r, agentToken, joins) })
@@ -750,5 +787,6 @@ func main() {
 		log.Fatalf("initialize alternate MCP entries: %v", err)
 	}
 	log.Printf("reinor gateway listening %s; alternate MCP listeners=%d", listen, len(alternates))
+	go h.gatewayReady(listen)
 	log.Fatal(serveMCPListeners(append([]*http.Server{server}, alternates...)))
 }

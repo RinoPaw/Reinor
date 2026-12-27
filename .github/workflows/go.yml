@@ -31,6 +31,29 @@ jobs:
           bash -n deploy/update-gateway.sh
           bash tests/update-gateway.sh
 
+  scoped-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.55.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/browser_e2e.py
+
+  supervised-windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go test -v ./internal/upgrade ./internal/ui -run 'TestWindowPolicyAndEmbeddedBridge|TestDetachedActivation|TestFailedCandidate|TestSignedHTTPSStage'
+      - run: go build ./cmd/agent ./cmd/supervisor
+
   win7-386:
     runs-on: windows-latest
     steps:
