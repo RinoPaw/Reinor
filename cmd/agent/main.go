@@ -18,11 +18,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/RinoPaw/Reinor/internal/browser"
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/desktop"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
 	"github.com/RinoPaw/Reinor/internal/fileops"
 	"github.com/RinoPaw/Reinor/internal/ui"
+	"github.com/RinoPaw/Reinor/internal/upgrade"
 	"github.com/RinoPaw/Reinor/internal/wire"
 	"github.com/coder/websocket"
 )
@@ -206,6 +208,12 @@ func agentFeatures(ctx context.Context, bridge *ui.Bridge, permanent bool) ([]by
 			capability.Status{ID: capability.FileFetch, Supported: true, Available: true},
 		)
 		statuses = append(statuses, bridge.Features(ctx)...)
+		if browser.Enabled() {
+			statuses = append(statuses, capability.Status{ID: browser.Feature, Supported: true, Available: true})
+		}
+		if upgrade.Enabled() {
+			statuses = append(statuses, capability.Status{ID: upgrade.Feature, Supported: true, Available: true})
+		}
 	}
 	return capability.Encode(statuses)
 }
@@ -346,6 +354,10 @@ func session(parent context.Context, url, id, token string) error {
 		if err != nil {
 			return err
 		}
+		if f.Type == "registered" && permanent && upgrade.Enabled() {
+			upgrade.Ready()
+			continue
+		}
 		if f.Type == "cancel_task" {
 			running.cancel(f.TaskID)
 			continue
@@ -392,7 +404,7 @@ func session(parent context.Context, url, id, token string) error {
 			}
 			continue
 		}
-		if f.Type != "ui_request" && f.Type != "task_lookup" && f.Type != "execute" && f.Type != "execute_task" && f.Type != "capture_screen" && f.Type != "get_capabilities" && !strings.HasPrefix(f.Type, "file_") {
+		if f.Type != "managed" && f.Type != "ui_request" && f.Type != "task_lookup" && f.Type != "execute" && f.Type != "execute_task" && f.Type != "capture_screen" && f.Type != "get_capabilities" && !strings.HasPrefix(f.Type, "file_") {
 			continue
 		}
 		release, err := pool.Try(f.Type)
@@ -413,7 +425,7 @@ func session(parent context.Context, url, id, token string) error {
 		}
 		execCtx := connection
 		var finish func()
-		if f.Type == "execute" || f.Type == "execute_task" || f.Type == "ui_request" || f.Type == fileops.Batch || f.Type == fileops.Fetch {
+		if f.Type == "execute" || f.Type == "execute_task" || f.Type == "managed" || f.Type == "ui_request" || f.Type == fileops.Batch || f.Type == fileops.Fetch {
 			var ok bool
 			execCtx, finish, ok = running.start(connection, f.TaskID)
 			if !ok {
@@ -429,6 +441,9 @@ func session(parent context.Context, url, id, token string) error {
 				reply = captureScreen(f)
 			case "get_capabilities":
 				reply = capabilitySnapshot(execCtx, &bridge, f.TaskID, permanent)
+			case "managed":
+				reply = managedRequest(execCtx, f, id, permanent)
+				finish()
 			case "ui_request", "task_lookup":
 				if !permanent {
 					reply = wire.Envelope{Type: "result", TaskID: f.TaskID, Error: "permanent device required"}

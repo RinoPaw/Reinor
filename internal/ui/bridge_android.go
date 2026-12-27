@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/RinoPaw/Reinor/internal/capability"
@@ -96,6 +97,16 @@ func readBlock(r io.Reader, limit uint32) ([]byte, error) {
 // The child only receives fixed code and framed JSON over inherited pipes.
 // Closing stdin releases UiAutomation on disconnect or after an idle minute.
 func (b *Bridge) Call(ctx context.Context, data []byte) ([]byte, []byte, error) {
+	var req Command
+	if json.Unmarshal(data, &req) != nil {
+		return nil, nil, errors.New("invalid command")
+	}
+	for _, n := range []*int{req.X, req.Y, req.ToX, req.ToY} {
+		if n != nil && *n < 0 {
+			return nil, nil, errors.New("negative Android coordinate")
+		}
+	}
+
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if os.Getuid() != 2000 {

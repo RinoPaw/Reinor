@@ -134,7 +134,7 @@ func (p *Pool) acquire(kind string, take func(gate) error) (func(), error) {
 		g = p.commands
 	case "get_capabilities", "task_lookup":
 		g = p.probes
-	case "ui_request":
+	case "ui_request", "managed":
 		g = p.ui
 	case "capture_screen":
 		g = p.captures

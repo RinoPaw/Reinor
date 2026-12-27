@@ -86,7 +86,7 @@ func (c Command) Validate() error {
 	selector := c.hasSelector()
 	point := c.X != nil || c.Y != nil
 	for _, n := range []*int{c.X, c.Y, c.ToX, c.ToY} {
-		if n != nil && (*n < 0 || *n > 32767) {
+		if n != nil && (*n < -32768 || *n > 32767) {
 			return errors.New("invalid physical coordinates")
 		}
 	}

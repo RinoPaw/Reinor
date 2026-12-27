@@ -99,7 +99,7 @@ func (f Flow) Validate() error {
 	if r := f.WaitRegion; r != nil {
 		if f.Screenshot || f.Steps[0].DynamicRef != "" || len(f.Steps) != 1 || f.Steps[0].Op != "tap" ||
 			(f.Steps[0].WaitMS != 0 && f.Steps[0].WaitMS < 300) || f.Steps[0].WaitText != "" || f.Steps[0].WaitID != "" ||
-			r.Left < 0 || r.Top < 0 || r.Left > 32752 || r.Top > 32752 ||
+			r.Left < -32768 || r.Top < -32768 || r.Left > 32752 || r.Top > 32752 ||
 			r.Right > 32768 || r.Bottom > 32768 || r.Right < r.Left+16 || r.Bottom < r.Top+16 {
 			return errors.New("wait_region requires one tap, wait_ms >= 300 or default, no text/id wait and a physical rectangle at least 16x16")
 		}
