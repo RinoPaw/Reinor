@@ -2,10 +2,11 @@ package main
 
 import (
 	"context"
+	"time"
+
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"time"
 )
 
 // hub.mu protects samples. Times are measured at the gateway, independent of
@@ -72,7 +73,7 @@ func (h *hub) healthLocked(id string) map[string]any {
 	return m
 }
 func registerHealth(m *mcp.Server, h *hub, reg *operation.Registry) {
-	operation.Register(reg, m, operation.Spec{Name: "device.health", Effect: operation.Read, Version: "2"}, &mcp.Tool{Name: "device_health", Description: "Gateway-observed session state, heartbeat RTT, last disconnect, reconnect count, active requests and advertised capabilities."}, func(_ context.Context, _ *mcp.CallToolRequest, args deviceArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "device.inspect", Output: "health", Effect: operation.Read, Version: "2"}, &mcp.Tool{Name: "device_inspect", Description: "Gateway-observed session state, heartbeat RTT, last disconnect, reconnect count, active requests and advertised capabilities."}, func(_ context.Context, _ *mcp.CallToolRequest, args deviceArgs) (*mcp.CallToolResult, any, error) {
 		v := h.health(args.DeviceID)
 		if v == nil {
 			return result(map[string]string{"error": "unknown device"}, true), nil, nil

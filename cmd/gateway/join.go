@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -8,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,12 +18,10 @@ import (
 	"sync"
 	"time"
 
-	"context"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/wire"
 	"github.com/coder/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"log"
 )
 
 type joinRecord struct {
@@ -413,8 +413,8 @@ func registerJoinTools(server *mcp.Server, s *joinStore, h *hub, reg *operation.
 	listHandler := func(_ context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
 		return result(s.list(), false), nil, nil
 	}
-	operation.Register(reg, server, operation.Spec{Name: "enrollment.list", Effect: operation.Read, Version: "2"}, &mcp.Tool{Name: "list_join_requests", Description: "List only actionable device connection requests."}, listHandler)
-	operation.Register(reg, server, operation.Spec{Name: "enrollment.approve", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "approve_join_request", Description: "Approve a pending device request. The PC can then connect to Gateway."}, func(_ context.Context, _ *mcp.CallToolRequest, args joinAction) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, server, operation.Spec{Name: "enrollment.list", Output: "enrollments", Effect: operation.Read, Version: "2"}, &mcp.Tool{Name: "list_join_requests", Description: "List only actionable device connection requests."}, listHandler)
+	operation.Register(reg, server, operation.Spec{Name: "enrollment.approve", Output: "enrollment", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "approve_join_request", Description: "Approve a pending device request. The PC can then connect to Gateway."}, func(_ context.Context, _ *mcp.CallToolRequest, args joinAction) (*mcp.CallToolResult, any, error) {
 		rec, err := s.decide(args.RequestID, true)
 		if err != nil {
 			return result(map[string]string{"error": err.Error()}, true), nil, nil
@@ -427,7 +427,7 @@ func registerJoinTools(server *mcp.Server, s *joinStore, h *hub, reg *operation.
 		}
 		return result(map[string]string{"request_id": rec.ID, "device_id": rec.DeviceID, "state": rec.State}, false), nil, nil
 	})
-	operation.Register(reg, server, operation.Spec{Name: "enrollment.revoke", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "revoke_temporary_session", Description: "Immediately revoke a temporary support session by request ID, disconnect its Agent, and invalidate its ticket."}, func(_ context.Context, _ *mcp.CallToolRequest, args joinAction) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, server, operation.Spec{Name: "enrollment.revoke", Output: "enrollment", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "revoke_temporary_session", Description: "Immediately revoke a temporary support session by request ID, disconnect its Agent, and invalidate its ticket."}, func(_ context.Context, _ *mcp.CallToolRequest, args joinAction) (*mcp.CallToolResult, any, error) {
 		rec, err := s.revokeTemporary(args.RequestID)
 		if err != nil {
 			return result(map[string]string{"error": err.Error()}, true), nil, nil
@@ -435,7 +435,7 @@ func registerJoinTools(server *mcp.Server, s *joinStore, h *hub, reg *operation.
 		h.dropTemporary(rec.ID)
 		return result(map[string]any{"request_id": rec.ID, "device_id": rec.DeviceID, "state": rec.State}, false), nil, nil
 	})
-	operation.Register(reg, server, operation.Spec{Name: "enrollment.reject", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "reject_join_request", Description: "Reject a pending request, or revoke an approved temporary session for clients that have not refreshed their tool list."}, func(_ context.Context, _ *mcp.CallToolRequest, args joinAction) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, server, operation.Spec{Name: "enrollment.reject", Output: "enrollment", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "reject_join_request", Description: "Reject a pending request, or revoke an approved temporary session for clients that have not refreshed their tool list."}, func(_ context.Context, _ *mcp.CallToolRequest, args joinAction) (*mcp.CallToolResult, any, error) {
 		rec, err := s.decide(args.RequestID, false)
 		if err != nil {
 			originalErr := err

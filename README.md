@@ -6,14 +6,14 @@ Reinor is a standalone **Model Context Protocol (MCP)** application for managing
 
 **Boundary:** Yggdrasil, LAN, Tailscale, or a conventional HTTPS network may provide connectivity. Reinor does not implement the network itself, and the network must continue working if Reinor is stopped or removed.
 
-[Device inventory, signed upgrades, Windows UI and browser setup](docs/managed-devices.md)
+[Capability tree, execution receipts and breaking changes](docs/capabilities.md) · [Device inventory, signed upgrades, Windows UI and browser setup](docs/managed-devices.md)
 
 ## What belongs here
 
 - MCP tools and their authorization boundary.
 - Device enrollment / owner approval and online-status tracking.
 - Windows and Linux Agent command execution and their authenticated Gateway connections.
-- [Android UI](docs/android-agent.md) on permanent Android Shell enrollments with automatic permission checks, native screenshots, foreground controls and event-driven waits. Use device.health for session diagnostics.
+- [Android UI](docs/android-agent.md) on permanent Android Shell enrollments with automatic permission checks, native screenshots, foreground controls and event-driven waits. Use device.inspect for session diagnostics.
 - Owner-authorized Windows desktop screenshot capture with Agent-advertised capability discovery; headless devices report explicit unavailability (see [desktop capture documentation](docs/desktop-capture.md)).
 - [Direct file creation](docs/file-delivery.md) for generated text and binary files. Use `file.write_batch` for up to 32 files in one call and `file.fetch` for a public HTTPS download directly on a permanent device.
 - Experimental owner-authorized binary file transfer (see [native file transfer](docs/native-file-transfer.md)).
@@ -89,7 +89,7 @@ The Agent supports `join -gateway https://gateway.example.org -temporary -device
 
 ## Optional Base64 command text
 
-The MCP `execute_command` tool accepts an optional boolean `base64` argument, defaulting to `false`. When enabled, `command` must be standard (padded) RFC 4648 Base64 encoding of a UTF-8 native shell command. Gateway decodes it before normal validation and dispatch. Both `command.execute` and `task.submit` accept up to 64 KiB (65,536 bytes) of decoded UTF-8 text, and invalid Base64, malformed UTF-8, and NUL bytes are rejected.
+The MCP `process_execute` tool accepts an optional boolean `base64` argument, defaulting to `false`. When enabled, `command` must be standard (padded) RFC 4648 Base64 encoding of a UTF-8 native shell command. Gateway decodes it before normal validation and dispatch. Both `process.execute` and `task.submit` accept up to 64 KiB (65,536 bytes) of decoded UTF-8 text, and invalid Base64, malformed UTF-8, and NUL bytes are rejected.
 
 ```json
 {

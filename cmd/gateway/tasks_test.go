@@ -115,7 +115,7 @@ func testTaskRoundTrip(t *testing.T, cancelTask bool) {
 			if r.Status != expected || r.Stdout != "hello" || r.CancelRequested != cancelTask {
 				t.Fatalf("result: %+v", r)
 			}
-			get := reg.Discover(operation.DiscoverArgs{Operation: "task.get"})[0]
+			get := reg.Discover(operation.DiscoverArgs{Operation: "task.inspect"})[0]
 			out := testJoinMCP(t, server.URL+"/mcp", "query", map[string]any{"operation": get.Name, "revision": get.Revision, "arguments": map[string]any{"task_id": id}})
 			if out["stdout"] != "hello" {
 				t.Fatalf("get: %v", out)

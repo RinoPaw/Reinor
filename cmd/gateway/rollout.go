@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RinoPaw/Reinor/internal/execution"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/upgrade"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -106,14 +107,14 @@ func (c *coordinator) run(s campaign) {
 			}
 			time.Sleep(time.Second)
 		}
-		save("stopped", "", "Gateway status unknown, inspect update.status")
+		save("stopped", "", "Gateway status unknown, inspect update.inspect")
 		return
 	}
-	if time.Since(s.Started) > 30*time.Minute {
+	if time.Since(s.Started) > execution.Campaign {
 		save("stopped", "", "time budget exceeded")
 		return
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), s.Started.Add(30*time.Minute))
+	ctx, cancel := context.WithDeadline(context.Background(), s.Started.Add(execution.Campaign))
 	defer cancel()
 	all := append(append([]string{}, s.Devices...), "")
 	for _, op := range []string{"plan", "stage", "apply"} {
@@ -126,7 +127,7 @@ func (c *coordinator) run(s campaign) {
 			until := time.Now().Add(210 * time.Second)
 			for {
 				if ctx.Err() != nil || time.Now().After(until) {
-					save("stopped", id, "timed out, check individual update.status")
+					save("stopped", id, "timed out, check individual update.inspect")
 					return
 				}
 				got, err := c.dispatch(ctx, j)
@@ -161,7 +162,7 @@ func (c *coordinator) run(s campaign) {
 					act.Action = op
 					_, err = c.dispatch(ctx, act)
 					if err != nil {
-						save("stopped", id, "dispatch failed or outcome unknown, inspect update.status")
+						save("stopped", id, "dispatch failed or outcome unknown, inspect update.inspect")
 						return
 					}
 					sent = true
@@ -179,11 +180,14 @@ func registerRollout(m *mcp.Server, h *hub, reg *operation.Registry) {
 			_, _ = c.resume(upgrade.Request{ID: s.Release, Confirm: true})
 		}
 	}
-	operation.Register(reg, m, operation.Spec{Name: "update.rollout", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "update_rollout", Description: "Show fleet rollout progress. With confirm=true, explicitly authorize staging all required Agents and Gateway, applying Agents one at a time and Gateway last. May interrupt services."}, func(_ context.Context, _ *mcp.CallToolRequest, q upgrade.Request) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "update.rollout", Output: "campaign_phase", Execution: operation.Policy{WorkMS: execution.Campaign.Milliseconds(), Dedup: "release", Recovery: "update.rollout"}, Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "update_rollout", Description: "Show fleet rollout progress. With confirm=true, explicitly authorize staging all required Agents and Gateway, applying Agents one at a time and Gateway last. May interrupt services."}, func(_ context.Context, _ *mcp.CallToolRequest, q upgrade.Request) (*mcp.CallToolResult, any, error) {
 		s, e := c.resume(q)
 		if e != nil {
 			return result(map[string]string{"error": e.Error()}, true), nil, nil
 		}
-		return result(s, false), nil, nil
+		if s.Phase == "rolled_back" {
+			return operation.Report(result(s, false), operation.Failed, "rolled_back", ""), nil, nil
+		}
+		return phaseResult(s, s.Phase), nil, nil
 	})
 }

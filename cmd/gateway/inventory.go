@@ -251,13 +251,13 @@ func registerInventory(m *mcp.Server, h *hub, reg *operation.Registry) {
 		ID   string `json:"device_id"`
 		Name string `json:"display_name"`
 	}
-	operation.Register(reg, m, operation.Spec{Name: "device.rename", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "rename_device", Description: "Set unique online or offline display name. Use original device_id for all commands."}, func(_ context.Context, _ *mcp.CallToolRequest, c change) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "device.rename", Output: "device_name", Execution: operation.Policy{Dedup: operation.GatewayKey, Recovery: "device.inspect"}, Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "rename_device", Description: "Set unique online or offline display name. Use original device_id for all commands."}, func(_ context.Context, _ *mcp.CallToolRequest, c change) (*mcp.CallToolResult, any, error) {
 		if e := h.rename(c.ID, c.Name); e != nil {
 			return result(map[string]string{"error": e.Error()}, true), nil, nil
 		}
 		return result(c, false), nil, nil
 	})
-	operation.Register(reg, m, operation.Spec{Name: "device.events", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "device_events", Description: "Recent offline and repeated failure alerts and rename audit history."}, func(_ context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "device.events", Output: "events", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "device_events", Description: "Recent offline and repeated failure alerts and rename audit history."}, func(_ context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
 		return result(h.events(), false), nil, nil
 	})
 }

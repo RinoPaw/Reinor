@@ -22,6 +22,7 @@ import (
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/desktop"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
+	"github.com/RinoPaw/Reinor/internal/execution"
 	"github.com/RinoPaw/Reinor/internal/fileops"
 	"github.com/RinoPaw/Reinor/internal/ui"
 	"github.com/RinoPaw/Reinor/internal/upgrade"
@@ -124,12 +125,12 @@ func executeWithProgress(parent context.Context, f wire.Envelope, progress func(
 		return reply
 	}
 	ms := f.TimeoutMS
-	maxMS := uint32(20000)
+	maxMS := uint32(execution.Dispatch.Milliseconds())
 	if f.Type == "execute_task" {
-		maxMS = 3600000
+		maxMS = uint32(execution.TaskMax.Milliseconds())
 	}
 	if ms < 1000 || ms > maxMS {
-		ms = 20000
+		ms = uint32(execution.Dispatch.Milliseconds())
 	}
 	ctx, cancel := context.WithTimeout(parent, time.Duration(ms)*time.Millisecond)
 	defer cancel()

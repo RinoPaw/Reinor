@@ -24,9 +24,9 @@ func TestUIProtocolRouting(t *testing.T) {
 		a := &agent{id: id, os: "android", pool: dispatch.New(1), capabilities: []capability.Status{ready(id), ready("ui.capture"), ready("ui.visual.v1")}}
 		h.register(a)
 		want := id == capability.UI
-		for _, name := range []string{"screen.capture", "ui.observe", "ui.act"} {
+		for _, name := range []string{"screen.capture", "ui.observe", "ui.batch"} {
 			d := reg.Discover(operation.DiscoverArgs{Operation: name, DeviceID: id})[0]
-			if *d.Available != want || !want && (!strings.Contains(d.Reason, "UI_PROTOCOL_MISMATCH") || !strings.Contains(d.Reason, id)) {
+			if (d.Provider == operation.Ready) != want || !want && (!strings.Contains(d.Reason, "UI_PROTOCOL_MISMATCH") || !strings.Contains(d.Reason, id)) {
 				t.Fatal(d)
 			}
 		}
@@ -104,9 +104,9 @@ func TestUIEvidenceOnSameConnection(t *testing.T) {
 		if saved[1] != st || !saved[2].Available {
 			t.Fatal(saved)
 		}
-		d := reg.Discover(operation.DiscoverArgs{Operation: "ui.act", DeviceID: "phone"})[0]
+		d := reg.Discover(operation.DiscoverArgs{Operation: "ui.batch", DeviceID: "phone"})[0]
 		details, _ := json.Marshal(d.Details)
-		if !*d.Available || strings.Contains(string(details), "INJECTION_DENIED") != denied {
+		if d.Provider != operation.Ready || strings.Contains(string(details), "INJECTION_DENIED") != denied {
 			t.Fatal(d)
 		}
 	}

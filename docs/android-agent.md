@@ -24,7 +24,7 @@ incompatible feature, device.list and device.capabilities show effective
 `capabilities` alongside `advertised_capabilities` and `ui_problem`.
 Windows desktop capture is independent.
 
-Inspect `ui.observe` for the accessibility
+Inspect the Agent diagnostics in `device.capabilities`. The wire IDs include `ui.observe` for the accessibility
 tree, `ui.capture` for screenshots, `ui.input` for node actions (text and
 selector taps), and `ui.inject` for coordinate gestures and key events.
 Each feature identifies its `backend`. Startup evidence is `estimate`,
@@ -32,7 +32,7 @@ including PERMISSION_UNKNOWN. An actual success or permission denial records
 `observed` evidence and `verified_at` in the running Agent. UI replies update
 the Gateway cache for that connection. Device-scoped discovery exposes
 `details.ui_features`. A denied gesture does not disable tree access or node
-actions. Availability on ui.act means that its protocol is routable. Check
+actions. Availability on ui.batch means that its protocol is routable. Check
 the backend evidence separately. A later successful action clears its denial.
 Shell command results never establish UiAutomation permissions. No test
 gesture runs on connection or refresh.
@@ -46,7 +46,7 @@ and exits on disconnect or after one minute idle.
 
 Upgrade Gateway and Android Agent together and rediscover the tools. This
 release removes the separate tap, input, swipe, key and wait endpoints.
-The following objects are the arguments to the discovered operation.
+Use `ui.click`, `ui.input`, `ui.key` or `ui.swipe` for a single action with fresh state. [Capability contracts](capabilities.md) shows an example. The following steps illustrate the batch interface.
 
 1. Invoke `ui.observe` with `{"device_id":"phone"}`. It returns the foreground
    package, window_id, a state fingerprint and up to 450 visible nodes. For
@@ -57,7 +57,7 @@ The following objects are the arguments to the discovered operation.
    replies omit nodes. Explicit screenshots are always fresh. Specify
    `wait_text` or `wait_id` to wait for a particular node. Combining a selector
    and `since` requires both the target and a change.
-3. Invoke `ui.act` with the observed package, window_id and state. For example,
+3. Invoke `ui.batch` with the observed package, window_id and state. For example,
    given a two-page test form within the same window, substitute its exact state.
 
 ```json
@@ -157,7 +157,7 @@ on an unconfirmed transition. Keep screen content out of diagnostic logs.
 Upgrade the Android Agent and Gateway together, then refresh discovery.
 The Gateway requires the Agent to advertise `ui.visual.v1` before dispatch.
 Ordinary plans use tree confirmation, with an optional final image. For an image-only page, add
-these fields to a fresh `ui.act` request with device, package, window and state:
+these fields to a fresh `ui.batch` request with device, package, window and state:
 
 ```json
 {

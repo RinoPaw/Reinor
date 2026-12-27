@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"strings"
+	"time"
+
 	"github.com/RinoPaw/Reinor/internal/capability"
+	"github.com/RinoPaw/Reinor/internal/execution"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/upgrade"
 	"github.com/RinoPaw/Reinor/internal/wire"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"net/http"
-	"strings"
-	"time"
 )
 
 func (h *hub) managed(ctx context.Context, id, feature string, v any) (wire.Envelope, error) {
@@ -30,7 +32,7 @@ func (h *hub) managed(ctx context.Context, id, feature string, v any) (wire.Enve
 	if e != nil || len(b) > 32768 {
 		return wire.Envelope{}, errors.New("invalid managed request")
 	}
-	r, e := h.dispatchTarget(ctx, id, wire.Envelope{Type: "managed", Feature: feature, Data: b}, 20*time.Second, a, nil, nil, nil)
+	r, e := h.dispatchTarget(ctx, id, wire.Envelope{Type: "managed", Feature: feature, Data: b}, execution.Dispatch, a, nil, nil, nil)
 	if e == nil && r.Error != "" {
 		e = errors.New(r.Error)
 	}
@@ -71,16 +73,22 @@ func (h *hub) upgrade(ctx context.Context, j upgrade.Job) (any, error) {
 func registerUpgrade(m *mcp.Server, h *hub, reg *operation.Registry) {
 	for _, name := range []string{"plan", "stage", "apply", "status", "rollback"} {
 		action := name
+		leaf := name
 		effect := operation.Action
 		if action == "status" {
 			effect = operation.Read
+			leaf = "inspect"
 		}
-		operation.Register(reg, m, operation.Spec{Name: "update." + action, Effect: effect, Version: "1"}, &mcp.Tool{Name: "update_" + action, Description: "Supervised signed release " + action + ". Specify device_id for an Agent, omit it for Gateway. Poll status after a queued operation. Apply and rollback require explicit owner confirmation and interrupt connections."}, func(ctx context.Context, _ *mcp.CallToolRequest, q upgrade.Request) (*mcp.CallToolResult, any, error) {
+		policy := interactionPolicy("", "update.inspect")
+		if action != "status" {
+			policy.Dedup = "release_action"
+		}
+		operation.Register(reg, m, operation.Spec{Name: "update." + leaf, Requires: []string{"online", "permanent", upgrade.Feature}, Output: "release_phase", Execution: policy, Effect: effect, Version: "1"}, &mcp.Tool{Name: "update_" + leaf, Description: "Supervised signed release " + action + ". Specify device_id for an Agent, omit it for Gateway. Poll status after a queued operation. Apply and rollback require explicit owner confirmation and interrupt connections."}, func(ctx context.Context, _ *mcp.CallToolRequest, q upgrade.Request) (*mcp.CallToolResult, any, error) {
 			v, e := h.upgrade(ctx, upgrade.Job{Action: action, Request: q})
 			if e != nil {
 				return result(map[string]string{"error": e.Error()}, true), nil, nil
 			}
-			return result(v, false), nil, nil
+			return updateResult(action, v), nil, nil
 		})
 	}
 }
@@ -118,4 +126,39 @@ func (h *hub) gatewayReady(addr string) {
 			return
 		}
 	}
+}
+
+// Both the local supervisor and an Agent return a typed state or queue
+// acknowledgement. Inspect the same fields before building the MCP result.
+func updateResult(action string, value any) *mcp.CallToolResult {
+	var v struct {
+		Phase  string `json:"phase"`
+		Queued string `json:"queued"`
+	}
+	b, err := json.Marshal(value)
+	if err != nil || json.Unmarshal(b, &v) != nil || v.Phase == "" && v.Queued == "" {
+		return operation.Report(result(map[string]string{"error": "invalid supervisor response"}, true), operation.Unknown, "invalid_response", "")
+	}
+	if v.Queued != "" {
+		return operation.Report(result(value, false), operation.Accepted, "queued", "")
+	}
+	if v.Phase == "rolled_back" && action == "apply" {
+		return operation.Report(result(value, false), operation.Failed, "rolled_back", "")
+	}
+	return phaseResult(value, v.Phase)
+}
+func phaseResult(value any, phase string) *mcp.CallToolResult {
+	state := operation.Unknown
+	switch phase {
+	case "":
+		phase = "idle"
+		state = operation.Succeeded
+	case "idle", "planned", "staged", "committed", "rolled_back":
+		state = operation.Succeeded
+	case "failed":
+		state = operation.Failed
+	case "planning", "downloading", "activating", "verifying", "rolling_back", "plan", "stage", "apply", "switching_gateway":
+		state = operation.Running
+	}
+	return operation.Report(result(value, false), state, phase, "")
 }

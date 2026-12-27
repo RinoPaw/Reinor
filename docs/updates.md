@@ -15,7 +15,7 @@ The examples use the synthetic device ID `workstation-demo`. Substitute your app
    & "$env:LOCALAPPDATA\Reinor\updates\update-agent.ps1" -Sha256 $expected -Device 'workstation-demo' -DryRun
    ```
 
-4. Use the existing **authenticated MCP `execute_command` tool** with `device_id=workstation-demo` to launch the updater *detached*. In the command below, replace the digest literal with the expected hash:
+4. Use the existing **authenticated MCP `process_execute` tool** with `device_id=workstation-demo` to launch the updater *detached*. In the command below, replace the digest literal with the expected hash:
 
    ```powershell
    $hash = '<the verified 64-character SHA256>'

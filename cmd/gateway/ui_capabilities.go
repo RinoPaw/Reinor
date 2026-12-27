@@ -3,7 +3,6 @@ package main
 import (
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/ui"
@@ -47,15 +46,20 @@ func uiProtocol(statuses []capability.Status) *uiProblem {
 }
 
 func uiRoute(statuses []capability.Status, allowDesktop bool) (desktop bool, problem *uiProblem) {
-	p := uiProtocol(statuses)
-	if p != nil && allowDesktop {
+	// Whole-screen capture must retain virtual desktop geometry even
+	// when the foreground UI provider also offers a window snapshot.
+	if allowDesktop {
 		if d, ok := capability.Find(statuses, capability.DesktopCapture); ok && d.Supported {
 			if d.Available {
 				return true, nil
 			}
-			if p.Code == "UI_UNSUPPORTED" && d.Reason != "" {
-				return false, &uiProblem{Code: d.Reason, Message: "Desktop capture unavailable (" + d.Reason + ")"}
-			}
+			return false, &uiProblem{Code: d.Reason, Message: "Desktop capture unavailable (" + d.Reason + ")"}
+		}
+	}
+	p := uiProtocol(statuses)
+	if allowDesktop && p != nil && p.Code == "UI_UNSUPPORTED" {
+		if d, ok := capability.Find(statuses, capability.DesktopCapture); ok && d.Reason != "" {
+			return false, &uiProblem{Code: d.Reason, Message: "Desktop capture unavailable (" + d.Reason + ")"}
 		}
 	}
 	return false, p
@@ -89,5 +93,4 @@ func (h *hub) updateUIEvidence(a *agent, data []byte) {
 		return
 	}
 	a.capabilities = ui.MergeMeasurements(a.capabilities, updates)
-	a.capObserved = time.Now().UTC()
 }

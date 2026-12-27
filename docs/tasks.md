@@ -1,6 +1,6 @@
 # Asynchronous command tasks
 
-The Gateway operation registry exposes task.submit (invoke), task.get
+The Gateway operation registry exposes task.submit (invoke), task.inspect
 (query), task.list (query), task.output (query), and task.cancel (invoke). The three fixed MCP
 tools are unchanged. Discover the task namespace to obtain current schemas
 and revisions. Native equivalents remain in dual mode.
@@ -29,7 +29,7 @@ and revisions. Native equivalents remain in dual mode.
   reported only after Agent process start. A very short task may complete
   without a running snapshot.
 - Agent sends cumulative stdout/stderr snapshots on start and at most once
-  per second when changed. Each stream retains its first 1 MiB. task.get returns a preview of at most 64 KiB per stream. task.output reads the retained text in bounded Base64 pages with byte offsets, retained length, possible truncation and terminal EOF. This is bounded polling, not an unbounded log stream; task.output and persisted snapshots preserve the exact retained bytes, including invalid UTF-8. Text previews may replace invalid UTF-8. task.list omits output.
+  per second when changed. Each stream retains its first 1 MiB. task.inspect returns a preview of at most 64 KiB per stream. task.output reads the retained text in bounded Base64 pages with byte offsets, retained length, possible truncation and terminal EOF. This is bounded polling, not an unbounded log stream; task.output and persisted snapshots preserve the exact retained bytes, including invalid UTF-8. Text previews may replace invalid UTF-8. task.list omits output.
 - task.cancel persists a cancellation request and signals the exact active
   task on its original Agent connection. The request is idempotent.
   Cancelled is recorded only if cancelled before dispatch or the Agent
@@ -51,11 +51,11 @@ Dynamic clients do not need a tool-list refresh.
 
 ## Lost final responses
 
-For permanent Agents advertising task.receipt.v1, task.get checks unresolved
+For permanent Agents advertising task.receipt.v1, task.inspect checks unresolved
 tasks against the original Agent after reconnection. The Agent caches the last
 eight terminal receipts in RAM for up to fifteen minutes, scoped to the
 gateway, device and credential. A restart, eviction or mismatch can leave a
 task unknown. Running commands still receive cancellation on disconnect.
-No command is replayed. The device.health operation reports last contact,
+No command is replayed. The device.inspect operation reports last contact,
 heartbeat RTT, reconnects since Gateway start and the observed disconnect
 category. These signals cannot establish the root cause of a transport loss.

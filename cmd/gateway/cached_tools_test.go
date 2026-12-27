@@ -17,7 +17,7 @@ func TestDynamicModeRejectsCachedToolWithDiscoveryHint(t *testing.T) {
 	registerExecuteTool(m, h, reg)
 	reg.Install(m)
 	handler := newMCPHandler(m)
-	for _, name := range []string{"execute_command", "discover"} {
+	for _, name := range []string{"process_execute", "discover"} {
 		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":{}}}`
 		req := httptest.NewRequest("POST", "http://localhost/mcp", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -25,8 +25,8 @@ func TestDynamicModeRejectsCachedToolWithDiscoveryHint(t *testing.T) {
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, req)
 		reply := res.Body.String()
-		if res.Code != http.StatusOK || !strings.Contains(reply, "command.execute") ||
-			(name == "execute_command") != strings.Contains(reply, "STALE_TOOL") {
+		if res.Code != http.StatusOK || !strings.Contains(reply, "process.execute") ||
+			(name == "process_execute") != strings.Contains(reply, "STALE_TOOL") {
 			t.Fatalf("%s: %d %s", name, res.Code, reply)
 		}
 	}

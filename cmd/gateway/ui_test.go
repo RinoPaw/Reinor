@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
+	"testing"
+	"time"
+
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/ui"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"testing"
-	"time"
 )
 
 func TestUIRegistrationAndSession(t *testing.T) {
@@ -20,20 +21,17 @@ func TestUIRegistrationAndSession(t *testing.T) {
 	a := &agent{id: "phone", temporaryID: "guest", done: make(chan struct{}), pool: dispatch.New(2), capabilities: []capability.Status{{ID: capability.UI, Supported: true, Available: true}}}
 	h.register(a)
 	defs := reg.Discover(operation.DiscoverArgs{Namespace: "ui", DeviceID: "phone"})
-	if len(defs) != 2 {
+	if len(defs) != 6 {
 		t.Fatal(len(defs))
 	}
 	for _, d := range defs {
-		if d.Name != "ui.observe" && d.Name != "ui.act" {
-			t.Fatalf("unexpected UI entrypoint %s", d.Name)
-		}
-		if d.Name == "ui.act" && d.InputSchema.Properties["wait_region"] == nil {
-			t.Fatal("missing visual wait in ui.act schema")
+		if d.Name == "ui.batch" && d.InputSchema.Properties["wait_region"] == nil {
+			t.Fatal("missing visual wait in ui.batch schema")
 		}
 		if d.InputSchema.Properties["device_id"] == nil {
 			t.Fatalf("missing device_id for %s", d.Name)
 		}
-		if *d.Available || d.Effect != operation.Action {
+		if d.Provider == operation.Ready || d.Effect != operation.Action {
 			t.Fatal(d)
 		}
 	}

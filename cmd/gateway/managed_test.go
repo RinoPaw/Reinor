@@ -27,13 +27,13 @@ func TestManagedRegistration(t *testing.T) {
 		registerUI(m, h, reg)
 		registerHealth(m, h, reg)
 		reg.Install(m)
-		for _, name := range []string{"device.rename", "device.events", "device.health", "window.manage", "browser.control", "ui.observe", "ui.act", "update.plan", "update.stage", "update.status", "update.apply", "update.rollback", "update.rollout"} {
+		for _, name := range []string{"device.rename", "device.events", "device.inspect", "window.scroll", "browser.open", "ui.observe", "ui.batch", "update.plan", "update.stage", "update.inspect", "update.apply", "update.rollback", "update.rollout"} {
 			defs := reg.Discover(operation.DiscoverArgs{Operation: name})
 			if len(defs) != 1 || defs[0].InputSchema == nil || defs[0].Revision == "" {
 				t.Fatalf("dual=%t: missing operation definition for %s", dual, name)
 			}
 			d := defs[0]
-			if name == "device.events" || name == "device.health" || name == "update.status" {
+			if name == "device.events" || name == "device.inspect" || name == "update.inspect" {
 				if d.Effect != operation.Read {
 					t.Errorf("%s must be a query", name)
 				}

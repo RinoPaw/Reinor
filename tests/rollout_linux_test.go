@@ -170,6 +170,14 @@ func TestLoopbackRollout(t *testing.T) {
 		_, err := os.Stat(path("gateway-state/ready.json"))
 		return err == nil
 	})
+	once := obj{"device_id": "fixture", "command": "printf once", "request_id": "rollout-once-0001"}
+	if op("process.execute", once)["stdout"] != "once" {
+		t.Fatal("missing initial output")
+	}
+	providers := op("device.capabilities", obj{"device_id": "fixture"})["providers"].(map[string]any)
+	if providers["process.execute"] != "ready" || providers["ui.click"] != "unsupported" {
+		t.Fatal(providers)
+	}
 	op("device.rename", obj{"device_id": "fixture", "display_name": "Fixture PC"})
 	op("update.rollout", obj{"release": "fixture1", "confirm": true})
 	// No MCP connection or poll drives the switch.
@@ -185,15 +193,21 @@ func TestLoopbackRollout(t *testing.T) {
 		return s["phase"] == "committed"
 	})
 	for _, id := range []string{"", "fixture"} {
-		s := op("update.status", obj{"device_id": id, "release": "fixture1"})
+		s := op("update.inspect", obj{"device_id": id, "release": "fixture1"})
 		if s["active"] != "fixture1" || s["phase"] != "committed" {
 			t.Fatal(s)
 		}
 	}
-	if op("device.health", obj{"device_id": "fixture"})["display_name"] != "Fixture PC" {
+	if op("device.inspect", obj{"device_id": "fixture"})["display_name"] != "Fixture PC" {
 		t.Fatal("lost display name")
 	}
-	if op("command.execute", obj{"device_id": "fixture", "command": "printf ready"})["stdout"] != "ready" {
+	if got := op("execution.inspect", obj{"request_id": once["request_id"]}); got["state"] != "succeeded" || got["evidence"] != "exit_code" {
+		t.Fatal("lost execution receipt", got)
+	}
+	if got := op("process.execute", once); got["duplicate"] != true || got["stdout"] != nil {
+		t.Fatal("re-dispatched after restart", got)
+	}
+	if op("process.execute", obj{"device_id": "fixture", "command": "printf ready"})["stdout"] != "ready" {
 		t.Fatal("command after restart failed")
 	}
 }

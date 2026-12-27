@@ -2,7 +2,7 @@
 
 Upgrade the Gateway and permanent Agents together. Refresh the MCP client
 and rediscover the operations, including the new revisions of
-`command.execute` and `task.submit` (65,536 decoded UTF-8 bytes).
+`process.execute` and `task.submit` (65,536 decoded UTF-8 bytes).
 There is no data migration. An Agent missing the advertised capability is
 rejected before dispatch. No shell fallback is used.
 
@@ -12,7 +12,7 @@ destination directory and an absolute path on the device. Existing files
 are never overwritten. Each file is staged, hashed, synced and published
 individually. Request cancellation stops outstanding work but cannot undo
 a publication. After an uncertain result, check the destination with
-`file.info` before retrying.
+`file.inspect` before retrying.
 
 ## file.write_batch
 

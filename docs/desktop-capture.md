@@ -4,7 +4,7 @@ This is an initial, **opt-in, owner-authorized** desktop screenshot tool. Window
 
 ## MCP interface
 
-`capture_screen` accepts:
+Discover `screen.capture`. Its native name in dual mode is `screen_capture`. For the whole desktop, omit `package` and supply the following arguments.
 
 | Argument | Meaning |
 |---|---|
@@ -42,7 +42,7 @@ Two independent fields matter: `supported` indicates whether the Agent implement
 
 - `list_devices` includes `capabilities` and `capabilities_observed_at` for online Agents. This snapshot may become stale if the device locks, unlocks, or changes sessions.
 - `get_device_capabilities(device_id)` queries the Agent for **current** status and updates that snapshot.
-- `capture_screen(device_id)` routes by declared `desktop.capture` support, never by hardcoded Windows/Linux OS checks. Supported Agents re-check actual availability immediately before capture.
+- `screen_capture(device_id)` routes by declared `desktop.capture` support, never by hardcoded Windows/Linux OS checks. Supported Agents re-check actual availability immediately before capture.
 - On a headless Linux server with no GUI session, `desktop.capture` is currently `supported=false`, `available=false`, `reason=NO_DESKTOP_SESSION`. A graphical Linux server remains unsupported until a Linux capture backend is implemented; its reason is `CAPABILITY_UNSUPPORTED`. A future Linux backend can advertise support without changing Gateway dispatch.
 - When capture cannot run, MCP returns a structured error with `device_id`, `code`, and `error`. For example:
 
@@ -58,7 +58,7 @@ A future headless browser screenshot capability should use a separate ID (such a
 - The Agent advertises supported/available capabilities in the authenticated hello. The Gateway validates that announcement and rejects missing or malformed capability data, without a version field or compatibility fallback.
 - The Agent uses native Win32/GDI to capture the virtual desktop, scales it before transfer and encodes JPEG; image bytes are bounded to 3 MiB. The binary WebSocket frame limit is now 4 MiB.
 - The Gateway returns the captured image via `mcp.ImageContent`; pixels are not inserted into PowerShell stdout, written to disk or logged by default.
-- Existing `execute_command` behavior and auth stay unchanged.
+- Existing `process_execute` behavior and auth stay unchanged.
 
 **Deployment:** capability announcements require matching Gateway and Agent builds across **all** devices, including headless Linux servers. No backward-compatibility guarantee is provided. Stage verified binaries before a coordinated, reversible deployment with an independent recovery route (see #2). This PR does not alter the running deployment.
 
@@ -79,4 +79,4 @@ go test ./internal/desktop -run TestCaptureScreenInteractive -v
 
 ## Security
 
-Desktop screenshots can disclose private messages and credentials. Only an authenticated, owner-authorized client should invoke `capture_screen`; maintain explicit user intent for each capture workflow. Do not store or publish image payloads in logs, analytics, public URLs, or CI artifacts. Browser/WebUI control, scoped window capture, consent prompts, and desktop input belong to subsequent issues (#1, #4, #5, #7); this first version captures the full virtual desktop.
+Desktop screenshots can disclose private messages and credentials. Only an authenticated, owner-authorized client should invoke `screen_capture`; maintain explicit user intent for each capture workflow. Do not store or publish image payloads in logs, analytics, public URLs, or CI artifacts. Browser/WebUI control, scoped window capture, consent prompts, and desktop input belong to subsequent issues (#1, #4, #5, #7); this first version captures the full virtual desktop.
