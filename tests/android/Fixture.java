@@ -17,7 +17,7 @@ public final class Fixture extends Activity {
             setContentView(web);
             web.loadDataWithBaseURL(null,
                 "<meta name='viewport' content='width=device-width'>" +
-                "<main><h1 id='heading'>First page</h1>" +
+                "<main style='padding-top:25vh'><h1 id='heading'>First page</h1>" +
                 "<nav><button id='page' aria-current='page'>Page 1</button></nav>" +
                 "<button onclick=\"this.textContent='Selected'\">Choose</button>" +
                 "<button onclick=\"this.style.background='green';setTimeout(function(){" +
@@ -28,6 +28,9 @@ public final class Fixture extends Activity {
         }
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
+        // Edge-to-edge activities can lose the first row to system overlays.
+        // Keep every fixture target away from both screen edges.
+        panel.setGravity(android.view.Gravity.CENTER_VERTICAL);
         Button button = new Button(this);
         button.setAllCaps(false);
         button.setText("Next");
