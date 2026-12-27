@@ -52,4 +52,6 @@ run_fixture() {
 }
 run_fixture native TestAndroidFeedback
 run_fixture web TestAndroidWebForm
+# Confirm that a new app instance and a new bridge are independent of prior state.
+run_fixture native TestAndroidFeedback
 exit "$result"

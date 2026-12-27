@@ -136,14 +136,23 @@ func TestAndroidFeedback(t *testing.T) {
 	}
 	last := page["observation"].(map[string]any)
 	node(last, "New title")
-	if last["revalidated"] != true || last["physical_width"] == nil || last["wait_ms"].(float64) < 700 {
+	if last["revalidated"] != true || last["physical_width"] == nil || page["elapsed_ms"].(float64) < 800 {
 		t.Fatal("premature page match")
 	}
 	t.Logf("delayed page confirmed in %v ms, wait %v ms, JPEG %d bytes", page["elapsed_ms"], last["wait_ms"], len(*photo))
-	if again := send(act); again["error"] != "STALE_STATE" || len(*photo) != 0 {
-		t.Fatal("changed page accepted or image returned")
+	// Require a stable foreground window after the screenshot, then submit
+	// the original stale observation and verify the click counter independently.
+	fixtureReady(t, send, "New title")
+	again := send(act)
+	rejected, _ := again["observation"].(map[string]any)
+	t.Logf("old page: error %v, completed %v, accepted %v, JPEG %d bytes", again["error"], again["completed"], rejected["action_accepted"] == true, len(*photo))
+	if again["error"] != "STALE_STATE" || again["completed"] != float64(0) || rejected["action_accepted"] == true || len(*photo) != 0 {
+		t.Fatal("old page did not stop before dispatch")
 	}
-	f.State = last["state"].(string)
+	node(rejected, "New title")
+	current := fixtureReady(t, send, "New title")
+	node(current, "01:24")
+	f.State = current["state"].(string)
 	f.Screenshot = false
 	value := strings.Repeat("中", 255) + "🧭\n" + strings.Repeat("∑x²", 25) + "尾"
 	f.Steps = []Step{{Op: "input", Editable: true, Focused: true, Class: "android.widget.EditText", Value: &value}}

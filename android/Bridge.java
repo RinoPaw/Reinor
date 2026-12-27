@@ -234,12 +234,7 @@ public final class Bridge {
     }
     // A changed ref can only replace the digest at its original index.
     // The shape, path and every other node remain part of the comparison.
-    private static String state(String pkg, int win, Tree tree, String dynamic) throws Exception {
-        int index=-1;
-        if (!dynamic.isEmpty()) {
-            index=Integer.parseInt(dynamic.substring(0,dynamic.indexOf(':')));
-            check(index<tree.visible.size() && tree.visible.get(index).passive,"INVALID_DYNAMIC_REF");
-        }
+    private static String state(String pkg, int win, Tree tree, int index, String dynamic) throws Exception {
         JSONArray items=new JSONArray();
         for (Node n:tree.visible) {
             items.put(n.shape).put(n.index==index ? dynamic : n.ref);
@@ -278,7 +273,7 @@ public final class Bridge {
             check(!action || win == window, "WINDOW_CHANGED");
             Tree tree = new Tree(active);
             guard(active,pkg);
-            String key = state(pkg,win,tree,"");
+            String key = state(pkg,win,tree,-1,"");
             boolean matched=(!condition || tree.contains(a.optString("wait_text"),a.optString("wait_id"))) &&
                 !tree.contains(a.optString("wait_gone"),"");
             long now = SystemClock.uptimeMillis();
@@ -370,21 +365,25 @@ public final class Bridge {
         Tree tree=new Tree(r);
         guard(r,pkg);
         check(!tree.truncated,"INCOMPLETE_TREE");
-        String previous=state(pkg,win,tree,"");
+        String previous=state(pkg,win,tree,-1,"");
         String expected=a.getString("expected_state");
         String dynamic=a.optString("dynamic_ref");
         String gone=a.optString("wait_gone");
         boolean changed=!previous.equals(expected);
-        if (changed && (dynamic.isEmpty() || !expected.equals(state(pkg,win,tree,dynamic)))) {
+        int index=dynamic.isEmpty() ? -1 : Integer.parseInt(dynamic.substring(0,dynamic.indexOf(':')));
+        Node leaf=index>=0 && index<tree.visible.size() ? tree.visible.get(index) : null;
+        // When the old leaf has moved, disappeared or become interactive,
+        // return the new tree just like any other same-window state mismatch.
+        if (changed && (leaf==null || !leaf.passive ||
+                !expected.equals(state(pkg,win,tree,index,dynamic)))) {
             describe(out,tree,previous);
             out.put("error","STALE_STATE");
             return null;
         }
         if (!gone.isEmpty()) check(tree.contains(gone,""),"OLD_LABEL_NOT_FOUND");
         if (!dynamic.isEmpty()) {
-            int index=Integer.parseInt(dynamic.substring(0,dynamic.indexOf(':')));
-            check(index<tree.visible.size() && tree.visible.get(index).passive,"INVALID_DYNAMIC_REF");
-            check(!tree.visible.get(index).matches(gone,""),"INVALID_DYNAMIC_REF");
+            check(leaf!=null && leaf.passive && (changed || leaf.ref.equals(dynamic)) &&
+                !leaf.matches(gone,""),"INVALID_DYNAMIC_REF");
             // A preexisting button and a ticking clock cannot confirm an action.
             check(!gone.isEmpty() || !tree.contains(a.optString("wait_text"),a.optString("wait_id")),
                 "CONDITION_ALREADY_MET");

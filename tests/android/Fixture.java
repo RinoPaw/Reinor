@@ -57,7 +57,9 @@ public final class Fixture extends Activity {
         next.setAllCaps(false);
         next.setText("Advance");
         next.setOnClickListener(new android.view.View.OnClickListener() {
+            private int clicks;
             public void onClick(android.view.View v) {
+                if (++clicks>1) clock.setText("Duplicate");
                 next.setSelected(true);
                 page.postDelayed(new Runnable() {
                     public void run() { page.setText("New title"); }
