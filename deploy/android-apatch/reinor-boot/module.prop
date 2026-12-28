@@ -1,6 +1,6 @@
 id=reinor_boot
 name=Reinor Android Agent Boot
-version=0.2
-versionCode=2
+version=0.3
+versionCode=3
 author=RinoPaw
-description=Start an approved Reinor ARM64 agent after Android boot using shell UID with Android INET group
+description=Run an enrolled Android Agent as shell with network, shared storage and cross-app Android/data access
