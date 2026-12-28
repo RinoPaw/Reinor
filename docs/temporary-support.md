@@ -36,7 +36,7 @@ The program prints a `join_...` request ID, but **does not print or save the pri
 
 The operator calls `list_join_requests` to confirm the exact device name and `mode=temporary`, then `approve_join_request(request_id)`. Approval starts the requested **positive Go duration** (for example `30m`, `3h30m`, or `48h`), validated by the Gateway. The default remains 1h for existing scripts. The friend must explicitly choose a different duration when launching the Agent. There is no arbitrary policy maximum in this version; the representation is bounded by Go's `time.Duration` type. The approver should check the requested duration before granting access.
 
-During that time, the operator can use the normal `execute_command` and `get_device_capabilities` tools. These commands run with the same operating-system user privileges as the friend-launched Agent. Avoid reading files unrelated to the incident or printing credentials in terminal output. Before changing MySQL configuration or data, ask the owner and capture a suitable backup.
+During that time, the operator can use the normal `process_execute` and `get_device_capabilities` tools. These commands run with the same operating-system user privileges as the friend-launched Agent. Avoid reading files unrelated to the incident or printing credentials in terminal output. Before changing MySQL configuration or data, ask the owner and capture a suitable backup.
 
 ## Ending a session
 

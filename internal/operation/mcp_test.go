@@ -17,9 +17,9 @@ func TestStableMCPContract(t *testing.T) {
 		handler := func(_ context.Context, _ *mcp.CallToolRequest, args sampleArgs) (*mcp.CallToolResult, any, error) {
 			return success(args), nil, nil
 		}
-		Register(r, server, Spec{Name: "sample.read", Effect: Read, Version: "1"}, &mcp.Tool{Name: "sample_read", Description: "Read sample"}, handler)
+		Register(r, server, Spec{Output: "sample", Name: "sample.read", Effect: Read, Version: "1"}, &mcp.Tool{Name: "sample_read", Description: "Read sample"}, handler)
 		if version == "2" {
-			Register(r, server, Spec{Name: "sample.new", Effect: Action, Version: "1"}, &mcp.Tool{Name: "sample_new", Description: "New action"}, handler)
+			Register(r, server, Spec{Output: "sample", Name: "sample.new", Effect: Action, Version: "1"}, &mcp.Tool{Name: "sample_new", Description: "New action"}, handler)
 		}
 		r.Install(server)
 		st, ct := mcp.NewInMemoryTransports()
@@ -48,6 +48,20 @@ func TestStableMCPContract(t *testing.T) {
 			baseline = current
 		} else if string(current) != string(baseline) {
 			t.Fatal("fixed MCP contract changed after adding an operation")
+		}
+		index, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "discover", Arguments: map[string]any{}})
+		if err != nil || index.IsError {
+			t.Fatal(err, index)
+		}
+		var catalogIndex struct {
+			Tree map[string][]string `json:"tree"`
+		}
+		if err = json.Unmarshal([]byte(index.Content[0].(*mcp.TextContent).Text), &catalogIndex); err != nil {
+			t.Fatal(err)
+		}
+		actions := catalogIndex.Tree["sample"]
+		if version == "1" && (len(actions) != 1 || actions[0] != "read") || version == "2" && (len(actions) != 2 || actions[0] != "new" || actions[1] != "read") {
+			t.Fatal(catalogIndex)
 		}
 		if version == "2" {
 			out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "discover", Arguments: map[string]any{"operation": "sample.new"}})

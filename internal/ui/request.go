@@ -5,8 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
+	"github.com/RinoPaw/Reinor/internal/execution"
 	"github.com/RinoPaw/Reinor/internal/wire"
-	"time"
 )
 
 type Request struct {
@@ -144,7 +145,7 @@ func (b *Bridge) Handle(ctx context.Context, f wire.Envelope, device string) (r 
 	}
 	defer func() { r.Capabilities = b.measurements() }()
 	if c.Op == "act" {
-		ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, execution.Interaction)
 		defer cancel()
 		var err error
 		call := func(ctx context.Context, step Command, data []byte) ([]byte, []byte, error) {
@@ -166,7 +167,7 @@ func (b *Bridge) Handle(ctx context.Context, f wire.Envelope, device string) (r 
 		return r
 	}
 	data, _ := json.Marshal(c)
-	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, execution.Interaction)
 	defer cancel()
 	var err error
 	r.Stdout, r.Data, err = b.Call(ctx, data)

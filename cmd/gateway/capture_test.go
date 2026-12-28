@@ -46,7 +46,7 @@ func TestGatewayCaptureRoundTrip(t *testing.T) {
 	done := make(chan wire.Envelope, 1)
 	failed := make(chan error, 1)
 	go func() {
-		got, err := h.capture(ctx, "screen-test", 1280, 65, 3*time.Second)
+		got, err := h.capture(ctx, "screen-test", 1280, 65, 3*time.Second, nil)
 		if err != nil {
 			failed <- err
 			return
@@ -86,7 +86,7 @@ func TestCaptureValidation(t *testing.T) {
 	for _, tc := range []struct{ width, quality uint32 }{
 		{319, 75}, {3841, 75}, {1600, 34}, {1600, 91},
 	} {
-		if _, err := h.capture(context.Background(), "test", tc.width, tc.quality, time.Second); err == nil {
+		if _, err := h.capture(context.Background(), "test", tc.width, tc.quality, time.Second, nil); err == nil {
 			t.Fatalf("accepted invalid capture dimensions: %+v", tc)
 		}
 	}
@@ -100,7 +100,7 @@ func TestCaptureRejectsHeadlessAgent(t *testing.T) {
 			ID: capability.DesktopCapture, Supported: false, Available: false, Reason: capability.NoDesktopSession,
 		}},
 	}
-	_, err := h.capture(context.Background(), "linux", 0, 0, time.Second)
+	_, err := h.capture(context.Background(), "linux", 0, 0, time.Second, nil)
 	var capErr *capabilityDispatchError
 	if !errors.As(err, &capErr) || capErr.Code != capability.NoDesktopSession {
 		t.Fatalf("expected NO_DESKTOP_SESSION without sending any screenshot request, got %v", err)

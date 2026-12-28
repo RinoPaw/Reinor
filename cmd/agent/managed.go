@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
 	"github.com/RinoPaw/Reinor/internal/browser"
+	"github.com/RinoPaw/Reinor/internal/execution"
 	"github.com/RinoPaw/Reinor/internal/ui"
 	"github.com/RinoPaw/Reinor/internal/upgrade"
 	"github.com/RinoPaw/Reinor/internal/wire"
-	"time"
 )
 
 func managedRequest(ctx context.Context, f wire.Envelope, id string, permanent bool) wire.Envelope {
@@ -17,7 +18,7 @@ func managedRequest(ctx context.Context, f wire.Envelope, id string, permanent b
 		r.Error = "invalid managed request"
 		return r
 	}
-	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, execution.Interaction)
 	defer cancel()
 	var err error
 	switch f.Feature {

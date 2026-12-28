@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
+	"github.com/RinoPaw/Reinor/internal/execution"
 	"github.com/RinoPaw/Reinor/internal/fileops"
 	"github.com/RinoPaw/Reinor/internal/oauthlocal"
 	"github.com/RinoPaw/Reinor/internal/operation"
@@ -25,7 +27,6 @@ import (
 	"github.com/RinoPaw/Reinor/internal/wire"
 	"github.com/coder/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"path/filepath"
 )
 
 var validDeviceID = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
@@ -277,14 +278,14 @@ func (h *hub) execute(ctx context.Context, deviceID, cmd string, timeout time.Du
 	return h.dispatch(ctx, deviceID, wire.Envelope{Type: "execute", Command: cmd}, timeout)
 }
 
-func (h *hub) capture(ctx context.Context, deviceID string, maxWidth, quality uint32, timeout time.Duration) (wire.Envelope, error) {
+func (h *hub) capture(ctx context.Context, deviceID string, maxWidth, quality uint32, timeout time.Duration, expected *agent) (wire.Envelope, error) {
 	if maxWidth != 0 && (maxWidth < 320 || maxWidth > 3840) {
 		return wire.Envelope{}, errors.New("max_width must be between 320 and 3840")
 	}
 	if quality != 0 && (quality < 35 || quality > 90) {
 		return wire.Envelope{}, errors.New("quality must be between 35 and 90")
 	}
-	return h.dispatch(ctx, deviceID, wire.Envelope{Type: "capture_screen", Width: maxWidth, Quality: quality}, timeout)
+	return h.dispatchTarget(ctx, deviceID, wire.Envelope{Type: "capture_screen", Width: maxWidth, Quality: quality}, timeout, expected, nil, nil, nil)
 }
 
 func (h *hub) dispatch(ctx context.Context, deviceID string, request wire.Envelope, timeout time.Duration) (wire.Envelope, error) {
@@ -295,16 +296,16 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 		return wire.Envelope{}, errors.New("invalid device_id")
 	}
 	file := strings.HasPrefix(request.Type, "file_")
-	maxTimeout := 20 * time.Second
+	maxTimeout := execution.Dispatch
 	if request.Type == "execute_task" {
-		maxTimeout = time.Hour
+		maxTimeout = execution.TaskMax
 	} else if request.Type == fileops.Fetch {
-		maxTimeout = fileops.FetchTimeout + 5*time.Second
+		maxTimeout = fileops.FetchTimeout + execution.ReplyGrace
 	} else if file {
-		maxTimeout = 30 * time.Second
+		maxTimeout = execution.File
 	}
 	if timeout <= 0 || timeout > maxTimeout {
-		timeout = 20 * time.Second
+		timeout = execution.Dispatch
 	}
 	h.mu.Lock()
 	a := h.agents[deviceID]
@@ -418,7 +419,7 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 	wait := timeout
 	if !file {
 		request.TimeoutMS = uint32(timeout.Milliseconds())
-		wait += 5 * time.Second // allow the Agent to report its own deadline
+		wait += execution.ReplyGrace // allow the Agent to report its own deadline
 	}
 	// Cancelling a WebSocket write would close the shared connection. Once
 	// committed to sending, use an independent deadline and cancel by ID.
@@ -426,6 +427,7 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 	if request.Type == "execute" || request.Type == "execute_task" {
 		defer func() { h.commandResult(deviceID, dispatchErr == nil && out.Error == "" && out.ExitCode == 0) }()
 	}
+	operation.Dispatched(ctx)
 	err = a.send(writeCtx, request)
 	cancel()
 	if err != nil {
@@ -622,27 +624,28 @@ func decodeExecuteCommand(args execArgs) (string, error) {
 type deviceArgs struct {
 	DeviceID string `json:"device_id" jsonschema:"Device ID from list_devices"`
 }
-type captureArgs struct {
-	DeviceID string `json:"device_id" jsonschema:"Owner-authorized device ID from list_devices"`
-	MaxWidth uint32 `json:"max_width,omitempty" jsonschema:"Maximum JPEG width in pixels (320-3840, default 1600)"`
-	Quality  uint32 `json:"quality,omitempty" jsonschema:"JPEG quality (35-90, default 75)"`
-}
 
 func result(content any, isError bool) *mcp.CallToolResult {
 	b, _ := json.Marshal(content)
 	return &mcp.CallToolResult{IsError: isError, Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
 }
 func registerExecuteTool(m *mcp.Server, h *hub, reg *operation.Registry) {
-	operation.Register(reg, m, operation.Spec{Name: "command.execute", Effect: operation.Action, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "execute_command", Description: "Run a native OS shell command (PowerShell on Windows, /bin/sh on Linux) on an online device. May change files or system state. Limit 65536 UTF-8 bytes after optional standard Base64 decoding. Use file.write_batch for file contents."}, func(ctx context.Context, req *mcp.CallToolRequest, args execArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "process.execute", Output: "exit_code", Execution: dispatchPolicy(execution.Dispatch, operation.GatewayKey, "execution.inspect"), Effect: operation.Action, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "process_execute", Description: "Run a native OS shell command (PowerShell on Windows, /bin/sh on Linux) on an online device. May change files or system state. Limit 65536 UTF-8 bytes after optional standard Base64 decoding. Use file.write_batch for file contents."}, func(ctx context.Context, req *mcp.CallToolRequest, args execArgs) (*mcp.CallToolResult, any, error) {
 		command, err := decodeExecuteCommand(args)
 		if err != nil {
 			return result(map[string]string{"error": err.Error()}, true), nil, nil
 		}
-		r, err := h.execute(ctx, args.DeviceID, command, 20*time.Second)
+		r, err := h.execute(ctx, args.DeviceID, command, execution.Dispatch)
 		if err != nil {
 			return result(map[string]string{"error": err.Error()}, true), nil, nil
 		}
-		return result(map[string]any{"task_id": r.TaskID, "device_id": args.DeviceID, "exit_code": r.ExitCode, "stdout": string(r.Stdout), "stderr": string(r.Stderr), "error": r.Error}, r.Error != ""), nil, nil
+		res := result(map[string]any{"task_id": r.TaskID, "device_id": args.DeviceID, "exit_code": r.ExitCode, "stdout": string(r.Stdout), "stderr": string(r.Stderr), "error": r.Error}, r.Error != "")
+		if r.Error == "execution deadline exceeded" {
+			operation.Report(res, operation.Failed, "deadline_exceeded", "")
+		} else if r.Error == "" && r.ExitCode != 0 {
+			operation.Report(res, operation.Failed, "nonzero_exit", "")
+		}
+		return res, nil, nil
 	})
 }
 
@@ -676,52 +679,20 @@ func main() {
 		log.Fatal("invalid REINOR_MCP_MODE")
 	}
 	reg := operation.New(mode == "dual", h.operationAvailability)
-	operation.Register(reg, m, operation.Spec{Name: "device.list", Effect: operation.Read, Version: "3"}, &mcp.Tool{Name: "list_devices", Description: "List known online and offline devices, display names, last seen and 24h command success."}, func(ctx context.Context, req *mcp.CallToolRequest, args noArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "device.list", Output: "inventory", Effect: operation.Read, Version: "3"}, &mcp.Tool{Name: "list_devices", Description: "List known online and offline devices, display names, last seen and 24h command success."}, func(ctx context.Context, req *mcp.CallToolRequest, args noArgs) (*mcp.CallToolResult, any, error) {
 		return result(h.list(), false), nil, nil
 	})
-	operation.Register(reg, m, operation.Spec{Name: "device.capabilities", Effect: operation.Read, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "get_device_capabilities", Description: "Probe device capabilities now; support and availability are separate and can change after login."}, func(ctx context.Context, req *mcp.CallToolRequest, args deviceArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "device.capabilities", Output: "providers", Execution: dispatchPolicy(5*time.Second, "", ""), Effect: operation.Read, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "get_device_capabilities", Description: "Probe device capabilities now; support and availability are separate and can change after login."}, func(ctx context.Context, req *mcp.CallToolRequest, args deviceArgs) (*mcp.CallToolResult, any, error) {
 		caps, observed, err := h.deviceCapabilities(ctx, args.DeviceID)
 		if err != nil {
 			return result(map[string]string{"error": err.Error()}, true), nil, nil
 		}
 		out := map[string]any{"device_id": args.DeviceID, "observed_at": observed.Format(time.RFC3339Nano)}
 		putCapabilities(out, caps)
+		out["providers"] = reg.Providers(args.DeviceID)
 		return result(out, false), nil, nil
 	})
 	registerExecuteTool(m, h, reg)
-	operation.Register(reg, m, operation.Spec{Name: "desktop.capture", Effect: operation.Action, Version: "1", Requires: []string{"online", "desktop.capture"}}, &mcp.Tool{Name: "capture_screen", Description: "Capture an explicitly owner-authorized interactive desktop on a device advertising desktop.capture. Returns JPEG and physical-pixel geometry; a headless device returns a structured unavailable error."}, func(ctx context.Context, req *mcp.CallToolRequest, args captureArgs) (*mcp.CallToolResult, any, error) {
-		r, err := h.capture(ctx, args.DeviceID, args.MaxWidth, args.Quality, 20*time.Second)
-		if err != nil {
-			code := "REQUEST_FAILED"
-			var capErr *capabilityDispatchError
-			if errors.As(err, &capErr) {
-				code = capErr.Code
-			}
-			return result(map[string]string{"device_id": args.DeviceID, "code": code, "error": err.Error()}, true), nil, nil
-		}
-		if r.Error != "" || len(r.Data) == 0 || r.MIMEType != "image/jpeg" {
-			message := r.Error
-			if message == "" {
-				message = "invalid or empty capture response"
-			}
-			code := r.ErrorCode
-			if code == "" {
-				code = capability.CaptureFailed
-			}
-			return result(map[string]string{"device_id": args.DeviceID, "code": code, "error": message}, true), nil, nil
-		}
-		info := map[string]any{
-			"device_id": args.DeviceID, "width": r.Width, "height": r.Height,
-			"physical_width": r.PhysicalWidth, "physical_height": r.PhysicalHeight,
-			"origin_x": r.OriginX, "origin_y": r.OriginY,
-			"mime_type": r.MIMEType,
-		}
-		meta, _ := json.Marshal(info)
-		return &mcp.CallToolResult{Content: []mcp.Content{
-			&mcp.TextContent{Text: string(meta)},
-			&mcp.ImageContent{MIMEType: r.MIMEType, Data: r.Data},
-		}}, nil, nil
-	})
 	registerUI(m, h, reg)
 	registerHealth(m, h, reg)
 	registerUpgrade(m, h, reg)
@@ -730,6 +701,9 @@ func main() {
 	joinDB := gatewayEnv("REINOR_JOIN_DB")
 	if joinDB == "" {
 		joinDB = "/tmp/rinomesh-joins.json"
+	}
+	if err := reg.EnableJournal(m, joinDB+".executions"); err != nil {
+		log.Fatalf("open execution journal: %v", err)
 	}
 	joins, err := newJoinStore(joinDB)
 	if err != nil {

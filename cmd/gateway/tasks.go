@@ -14,6 +14,7 @@ import (
 
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
+	"github.com/RinoPaw/Reinor/internal/execution"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/task"
 	"github.com/RinoPaw/Reinor/internal/wire"
@@ -122,9 +123,9 @@ func submitTask(h *hub, s *task.Store, args submitTaskArgs) (task.Record, error)
 	}
 	seconds := args.TimeoutSeconds
 	if seconds == 0 {
-		seconds = 300
+		seconds = int(execution.TaskDefault / time.Second)
 	}
-	if seconds < 1 || seconds > 3600 {
+	if seconds < 1 || seconds > int(execution.TaskMax/time.Second) {
 		return task.Record{}, errors.New("timeout_seconds must be 1-3600")
 	}
 	id, fingerprint, err := taskRetryIdentity(args.DeviceID, cmd, seconds, args.IdempotencyKey)
@@ -258,7 +259,7 @@ func (h *hub) reconcile(ctx context.Context, s *task.Store, r task.Record) task.
 	return r
 }
 func registerTaskTools(m *mcp.Server, h *hub, s *task.Store, reg *operation.Registry) {
-	operation.Register(reg, m, operation.Spec{Name: "task.output", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "get_task_output", Description: "Read bounded pages of retained task output as Base64; offsets refer to bytes of retained text."}, func(_ context.Context, _ *mcp.CallToolRequest, args taskOutputArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "task.output", Output: "output_page", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "get_task_output", Description: "Read bounded pages of retained task output as Base64; offsets refer to bytes of retained text."}, func(_ context.Context, _ *mcp.CallToolRequest, args taskOutputArgs) (*mcp.CallToolResult, any, error) {
 		r, ok := s.Get(args.TaskID)
 		if !ok {
 			return result(map[string]string{"error": "task not found"}, true), nil, nil
@@ -269,21 +270,21 @@ func registerTaskTools(m *mcp.Server, h *hub, s *task.Store, reg *operation.Regi
 		}
 		return result(page, false), nil, nil
 	})
-	operation.Register(reg, m, operation.Spec{Name: "task.cancel", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "cancel_task", Description: "Request cancellation of an active task. Returns current state; cancellation is confirmed only by task.get. Independently spawned descendants may survive."}, func(_ context.Context, _ *mcp.CallToolRequest, args taskIDArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "task.cancel", Output: "task_record", Execution: operation.Policy{Recovery: "task.inspect"}, Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "cancel_task", Description: "Request cancellation of an active task. Returns current state; cancellation is confirmed only by task.inspect. Independently spawned descendants may survive."}, func(_ context.Context, _ *mcp.CallToolRequest, args taskIDArgs) (*mcp.CallToolResult, any, error) {
 		r, err := s.RequestCancel(args.TaskID)
 		if err != nil {
 			return result(map[string]string{"error": err.Error()}, true), nil, nil
 		}
-		return result(r, false), nil, nil
+		return taskResult(r), nil, nil
 	})
-	operation.Register(reg, m, operation.Spec{Name: "task.submit", Effect: operation.Action, Version: "2", Requires: []string{"online", capability.AsyncTask}}, &mcp.Tool{Name: "submit_task", Description: "Start a command on an online task-capable device and return a persistent task ID. Limit 65536 UTF-8 bytes after decoding. Does not retry after disconnect. Runs with the Agent account's privileges."}, func(_ context.Context, _ *mcp.CallToolRequest, args submitTaskArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "task.submit", Output: "task_record", Execution: operation.Policy{WorkMS: execution.TaskDefault.Milliseconds(), MaxWorkMS: execution.TaskMax.Milliseconds(), QueueMS: dispatch.QueueWait.Milliseconds(), Dedup: "idempotency_key", Recovery: "task.inspect"}, Effect: operation.Action, Version: "2", Requires: []string{"online", capability.AsyncTask}}, &mcp.Tool{Name: "submit_task", Description: "Start a command on an online task-capable device and return a persistent task ID. Limit 65536 UTF-8 bytes after decoding. Does not retry after disconnect. Runs with the Agent account's privileges."}, func(_ context.Context, _ *mcp.CallToolRequest, args submitTaskArgs) (*mcp.CallToolResult, any, error) {
 		r, err := submitTask(h, s, args)
 		if err != nil {
 			return result(map[string]string{"error": err.Error()}, true), nil, nil
 		}
-		return result(r, false), nil, nil
+		return taskResult(r), nil, nil
 	})
-	operation.Register(reg, m, operation.Spec{Name: "task.get", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "get_task", Description: "Get task status and bounded stdout/stderr snapshots by task ID, including live output."}, func(ctx context.Context, _ *mcp.CallToolRequest, args taskIDArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "task.inspect", Output: "task_record", Execution: operation.Policy{Recovery: "task.inspect"}, Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "task_inspect", Description: "Get task status and bounded stdout/stderr snapshots by task ID, including live output."}, func(ctx context.Context, _ *mcp.CallToolRequest, args taskIDArgs) (*mcp.CallToolResult, any, error) {
 		r, ok := s.Get(args.TaskID)
 		if !ok {
 			return result(map[string]string{"error": "task not found"}, true), nil, nil
@@ -293,9 +294,9 @@ func registerTaskTools(m *mcp.Server, h *hub, s *task.Store, reg *operation.Regi
 		// retained output beyond the preview.
 		r.Stdout = r.Stdout[:min(len(r.Stdout), 65536)]
 		r.Stderr = r.Stderr[:min(len(r.Stderr), 65536)]
-		return result(r, false), nil, nil
+		return taskResult(r), nil, nil
 	})
-	operation.Register(reg, m, operation.Spec{Name: "task.list", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "list_tasks", Description: "List recent task metadata, optionally filtered by device."}, func(_ context.Context, _ *mcp.CallToolRequest, args listTaskArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "task.list", Output: "tasks", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "list_tasks", Description: "List recent task metadata, optionally filtered by device."}, func(_ context.Context, _ *mcp.CallToolRequest, args listTaskArgs) (*mcp.CallToolResult, any, error) {
 		if args.Limit == 0 {
 			args.Limit = 20
 		}
@@ -304,4 +305,21 @@ func registerTaskTools(m *mcp.Server, h *hub, s *task.Store, reg *operation.Regi
 		}
 		return result(s.List(args.DeviceID, args.Limit), false), nil, nil
 	})
+}
+
+func taskResult(r task.Record) *mcp.CallToolResult {
+	state := operation.Unknown
+	switch r.Status {
+	case task.Pending, task.Dispatched:
+		state = operation.Accepted
+	case task.Running:
+		state = operation.Running
+	case task.Succeeded:
+		state = operation.Succeeded
+	case task.Failed, task.TimedOut:
+		state = operation.Failed
+	case task.Cancelled:
+		state = operation.Cancelled
+	}
+	return operation.Report(result(r, false), state, string(r.Status), r.ID)
 }

@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"log"
+	"strings"
+
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"log"
 )
 
 type CallArgs struct {
@@ -20,22 +22,29 @@ func (r *Registry) call(ctx context.Context, req *mcp.CallToolRequest, effect Ef
 	var args CallArgs
 	var obj map[string]json.RawMessage
 	if json.Unmarshal(req.Params.Arguments, &obj) != nil || len(obj) != 3 || json.Unmarshal(req.Params.Arguments, &args) != nil || args.Operation == "" || args.Revision == "" || len(args.Arguments) == 0 {
-		return failure("INVALID_ARGUMENTS", "operation, revision and arguments are required"), nil
+		return rejected("", "INVALID_ARGUMENTS", "operation, revision and arguments are required"), nil
 	}
 	e, ok := r.entries[args.Operation]
 	if !ok {
-		return failure("UNKNOWN_OPERATION", "rediscover available operations"), nil
+		return rejected("", "UNKNOWN_OPERATION", "rediscover available operations"), nil
 	}
 	d := e.definition
 	defer func() {
-		log.Printf("dynamic operation=%s effect=%s success=%t", d.Name, effect, err == nil && res != nil && !res.IsError)
+		state := Unknown
+		if res != nil {
+			if v, ok := res.StructuredContent.(envelope); ok {
+				state = v.Execution.State
+			}
+		}
+		log.Printf("dynamic operation=%s effect=%s state=%s", d.Name, effect, state)
 	}()
 	if d.Effect != effect {
-		return failure("WRONG_ENTRYPOINT", "use the entrypoint matching the operation effect"), nil
+		return rejected(d.Name, "WRONG_ENTRYPOINT", "use the entrypoint matching the operation effect"), nil
 	}
 	if args.Revision != d.Revision {
 		res = success(map[string]any{"code": "STALE_REVISION", "error": "review current definition before resubmitting", "current": d})
 		res.IsError = true
+		res.StructuredContent = envelope{Execution: Receipt{ID: executionID(), Name: d.Name, State: Rejected, Evidence: "STALE_REVISION"}}
 		return res, nil
 	}
 	inner := *req
@@ -45,6 +54,7 @@ func (r *Registry) call(ctx context.Context, req *mcp.CallToolRequest, effect Ef
 	inner.Params = &params
 	return e.call(ctx, &inner)
 }
+
 // A connector may still advertise names cached before dynamic mode. Reject
 // those calls before dispatch, without reviving a second execution path.
 func (r *Registry) rejectCachedTools(next mcp.MethodHandler) mcp.MethodHandler {
@@ -60,7 +70,7 @@ func (r *Registry) rejectCachedTools(next mcp.MethodHandler) mcp.MethodHandler {
 					target = "invoke"
 				}
 				log.Printf("mcp cached_tool operation=%s dispatched=false", d.Name)
-				return failure("STALE_TOOL", "Not dispatched. Refresh tools/list, call discover for "+d.Name+", then review its schema and revision before using "+target+"."), nil
+				return rejected(d.Name, "STALE_TOOL", "Not dispatched. Refresh tools/list, call discover for "+d.Name+", then review its schema and revision before using "+target+"."), nil
 			}
 		}
 		return next(ctx, method, req)
@@ -71,7 +81,7 @@ func (r *Registry) Install(server *mcp.Server) {
 	if !r.native {
 		server.AddReceivingMiddleware(r.rejectCachedTools)
 	}
-	mcp.AddTool(server, &mcp.Tool{Name: "discover", Description: "Discover Gateway operations. No filters returns an index; filter by namespace or operation for full input schemas and revisions. Device availability is advisory. Use query for read operations and invoke for actions.", Annotations: annotations(true)}, func(_ context.Context, _ *mcp.CallToolRequest, args DiscoverArgs) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "discover", Description: "Discover Gateway operations. The index groups actions by object. Filter by namespace or operation for contracts, execution policy and revisions. Device availability is advisory. Use query for read operations and invoke for actions.", Annotations: annotations(true)}, func(_ context.Context, _ *mcp.CallToolRequest, args DiscoverArgs) (*mcp.CallToolResult, any, error) {
 		defs := r.Discover(args)
 		data, _ := json.Marshal(defs)
 		digest := sha256.Sum256(data)
@@ -79,7 +89,16 @@ func (r *Registry) Install(server *mcp.Server) {
 		if args.IfRevision == revision {
 			return success(map[string]any{"catalog_revision": revision, "unchanged": true}), nil, nil
 		}
-		return success(map[string]any{"operations": defs, "catalog_revision": revision}), nil, nil
+		catalog := map[string]any{"operations": defs, "catalog_revision": revision}
+		if args.Namespace == "" && args.Operation == "" {
+			tree := map[string][]string{}
+			for _, d := range defs {
+				object, action, _ := strings.Cut(d.Name, ".")
+				tree[object] = append(tree[object], action)
+			}
+			catalog["tree"] = tree
+		}
+		return success(catalog), nil, nil
 	})
 	schema := &jsonschema.Schema{Type: "object", Properties: map[string]*jsonschema.Schema{"operation": {Type: "string"}, "revision": {Type: "string"}, "arguments": {Type: "object"}}, Required: []string{"operation", "revision", "arguments"}, AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}}}
 	for _, effect := range []Effect{Read, Action} {

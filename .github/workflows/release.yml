@@ -70,9 +70,9 @@ jobs:
           sha256sum "${files[@]}" > SHA256SUMS
           cat > release-notes.md <<'NOTES'
           ## Upgrade order
-          Update Gateway and Agents together. Refresh device.list, enrollment.list and UI operation revisions. See [supervision and interaction](https://github.com/RinoPaw/Reinor/blob/main/docs/managed-devices.md) for local setup and validation.
+          Breaking capability contracts. Update Gateway, Agents and clients together. Refresh MCP tools and all operation revisions. Use process.execute, screen.capture, the new inspect operations and individual browser, window and UI actions. Keep the .executions directory beside the join database when restarting the Gateway.
 
-          Breaking Android UI update. Install Gateway and the Android Agent together, then refresh MCP tools. Use ui.observe and ui.act. Old UI actions are removed. See [Android UI](https://github.com/RinoPaw/Reinor/blob/main/docs/android-agent.md).
+          See [migration and verification](https://github.com/RinoPaw/Reinor/blob/main/docs/capabilities.md) and [platform setup](https://github.com/RinoPaw/Reinor/blob/main/docs/managed-devices.md).
 
           Each device runs up to four commands by default. Async tasks leave one slot available for synchronous commands. File operations, screen capture and capability checks have independent limits. See [task execution](https://github.com/RinoPaw/Reinor/blob/main/docs/tasks.md).
 
