@@ -119,7 +119,7 @@ func (s *joinStore) apply(id string, fn func(*joinRecord) error) (joinRecord, er
 	defer s.mu.Unlock()
 	current, ok := s.records[id]
 	if !ok {
-		return joinRecord{}, errors.New("join request not found")
+		return joinRecord{}, &operationError{"ENROLLMENT_NOT_FOUND", "join request not found"}
 	}
 	if err := fn(&current); err != nil {
 		return joinRecord{}, err
@@ -274,7 +274,7 @@ func (s *joinStore) decide(id string, approve bool) (joinRecord, error) {
 	defer s.mu.Unlock()
 	current, ok := s.records[id]
 	if !ok {
-		return joinRecord{}, errors.New("join request not found")
+		return joinRecord{}, &operationError{"ENROLLMENT_NOT_FOUND", "join request not found"}
 	}
 	if current.State != "pending" {
 		return joinRecord{}, errors.New("request already decided")
@@ -401,7 +401,7 @@ func joinRoutes(mux *http.ServeMux, s *joinStore) {
 			http.Error(w, "not found", 404)
 			return
 		}
-		handleJSON(w, map[string]any{"request_id": rec.ID, "device_id": rec.DeviceID, "state": rec.State}, 200)
+		handleJSON(w, joinOutcome{rec.ID, rec.DeviceID, rec.State}, 200)
 	})
 }
 
@@ -413,11 +413,11 @@ func registerJoinTools(server *mcp.Server, s *joinStore, h *hub, reg *operation.
 	listHandler := func(_ context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
 		return result(s.list(), false), nil, nil
 	}
-	operation.Register(reg, server, operation.Spec{Name: "enrollment.list", Output: "enrollments", Effect: operation.Read, Version: "2"}, &mcp.Tool{Name: "list_join_requests", Description: "List only actionable device connection requests."}, listHandler)
-	operation.Register(reg, server, operation.Spec{Name: "enrollment.approve", Output: "enrollment", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "approve_join_request", Description: "Approve a pending device request. The PC can then connect to Gateway."}, func(_ context.Context, _ *mcp.CallToolRequest, args joinAction) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, server, operation.Spec{Name: "enrollment.list", Output: operation.JSON[[]joinRecord]("enrollments"), Effect: operation.Read, Version: "2"}, &mcp.Tool{Name: "list_join_requests", Description: "List only actionable device connection requests."}, listHandler)
+	operation.Register(reg, server, operation.Spec{Name: "enrollment.approve", Output: operation.JSON[joinOutcome]("enrollment").WithError("ENROLLMENT_NOT_FOUND", "Check the original request ID."), Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "approve_join_request", Description: "Approve a pending device request. The PC can then connect to Gateway."}, func(_ context.Context, _ *mcp.CallToolRequest, args joinAction) (*mcp.CallToolResult, any, error) {
 		rec, err := s.decide(args.RequestID, true)
 		if err != nil {
-			return result(map[string]string{"error": err.Error()}, true), nil, nil
+			return operationFailure(err), nil, nil
 		}
 		if rec.Mode != "temporary" && h != nil {
 			h.mu.Lock()
@@ -425,27 +425,27 @@ func registerJoinTools(server *mcp.Server, s *joinStore, h *hub, reg *operation.
 			h.persist()
 			h.mu.Unlock()
 		}
-		return result(map[string]string{"request_id": rec.ID, "device_id": rec.DeviceID, "state": rec.State}, false), nil, nil
+		return result(joinOutcome{rec.ID, rec.DeviceID, rec.State}, false), nil, nil
 	})
-	operation.Register(reg, server, operation.Spec{Name: "enrollment.revoke", Output: "enrollment", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "revoke_temporary_session", Description: "Immediately revoke a temporary support session by request ID, disconnect its Agent, and invalidate its ticket."}, func(_ context.Context, _ *mcp.CallToolRequest, args joinAction) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, server, operation.Spec{Name: "enrollment.revoke", Output: operation.JSON[joinOutcome]("enrollment").WithError("ENROLLMENT_NOT_FOUND", "Check the original request ID."), Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "revoke_temporary_session", Description: "Immediately revoke a temporary support session by request ID, disconnect its Agent, and invalidate its ticket."}, func(_ context.Context, _ *mcp.CallToolRequest, args joinAction) (*mcp.CallToolResult, any, error) {
 		rec, err := s.revokeTemporary(args.RequestID)
 		if err != nil {
-			return result(map[string]string{"error": err.Error()}, true), nil, nil
+			return operationFailure(err), nil, nil
 		}
 		h.dropTemporary(rec.ID)
-		return result(map[string]any{"request_id": rec.ID, "device_id": rec.DeviceID, "state": rec.State}, false), nil, nil
+		return result(joinOutcome{rec.ID, rec.DeviceID, rec.State}, false), nil, nil
 	})
-	operation.Register(reg, server, operation.Spec{Name: "enrollment.reject", Output: "enrollment", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "reject_join_request", Description: "Reject a pending request, or revoke an approved temporary session for clients that have not refreshed their tool list."}, func(_ context.Context, _ *mcp.CallToolRequest, args joinAction) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, server, operation.Spec{Name: "enrollment.reject", Output: operation.JSON[joinOutcome]("enrollment").WithError("ENROLLMENT_NOT_FOUND", "Check the original request ID."), Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "reject_join_request", Description: "Reject a pending request, or revoke an approved temporary session for clients that have not refreshed their tool list."}, func(_ context.Context, _ *mcp.CallToolRequest, args joinAction) (*mcp.CallToolResult, any, error) {
 		rec, err := s.decide(args.RequestID, false)
 		if err != nil {
 			originalErr := err
 			rec, err = s.revokeTemporary(args.RequestID)
 			if err != nil {
-				return result(map[string]string{"error": originalErr.Error()}, true), nil, nil
+				return operationFailure(originalErr), nil, nil
 			}
 			h.dropTemporary(rec.ID)
 		}
-		return result(map[string]string{"request_id": rec.ID, "device_id": rec.DeviceID, "state": rec.State}, false), nil, nil
+		return result(joinOutcome{rec.ID, rec.DeviceID, rec.State}, false), nil, nil
 	})
 }
 

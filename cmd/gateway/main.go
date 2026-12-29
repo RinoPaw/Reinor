@@ -233,12 +233,12 @@ func (h *hub) completed(a *agent, v wire.Envelope) {
 	}
 }
 
-type capabilityDispatchError struct {
+type operationError struct {
 	Code    string
 	Message string
 }
 
-func (e *capabilityDispatchError) Error() string { return e.Message }
+func (e *operationError) Error() string { return e.Message }
 
 func (h *hub) deviceCapabilities(ctx context.Context, deviceID string) ([]capability.Status, time.Time, error) {
 	h.mu.Lock()
@@ -327,7 +327,7 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 	}
 	h.mu.Unlock()
 	if a == nil {
-		return wire.Envelope{}, errors.New("device offline")
+		return wire.Envelope{}, &operationError{"DEVICE_OFFLINE", "device offline"}
 	}
 	if expected != nil && a != expected {
 		return wire.Envelope{}, errors.New("device connection changed before dispatch")
@@ -343,17 +343,17 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 		if hasCap && capStatus.Reason != "" {
 			code = capStatus.Reason
 		}
-		return wire.Envelope{}, &capabilityDispatchError{Code: code, Message: "desktop capture unavailable on device"}
+		return wire.Envelope{}, &operationError{Code: code, Message: "desktop capture unavailable on device"}
 	}
 	if required != "" {
 		if a.temporaryID != "" {
 			return wire.Envelope{}, errors.New("permanent device required")
 		}
 		if !hasCap || !capStatus.Supported || !capStatus.Available {
-			return wire.Envelope{}, fmt.Errorf("%s unavailable; update the Agent", required)
+			return wire.Envelope{}, &operationError{"PROVIDER_UNAVAILABLE", fmt.Sprintf("%s unavailable; update the Agent", required)}
 		}
 	} else if file && !a.fileTransfer {
-		return wire.Envelope{}, errors.New("agent has no file-v1 capability; update the agent first")
+		return wire.Envelope{}, &operationError{"PROVIDER_UNAVAILABLE", "agent has no file-v1 capability; update the agent first"}
 	}
 	id := request.TaskID
 	if id == "" {
@@ -625,21 +625,30 @@ type deviceArgs struct {
 	DeviceID string `json:"device_id" jsonschema:"Device ID from list_devices"`
 }
 
+func operationFailure(err error) *mcp.CallToolResult {
+	fields := map[string]string{"error": err.Error()}
+	var problem *operationError
+	if errors.As(err, &problem) {
+		fields["code"] = problem.Code
+	}
+	return result(fields, true)
+}
+
 func result(content any, isError bool) *mcp.CallToolResult {
 	b, _ := json.Marshal(content)
 	return &mcp.CallToolResult{IsError: isError, Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
 }
 func registerExecuteTool(m *mcp.Server, h *hub, reg *operation.Registry) {
-	operation.Register(reg, m, operation.Spec{Name: "process.execute", Output: "exit_code", Execution: dispatchPolicy(execution.Dispatch, operation.GatewayKey, "execution.inspect"), Effect: operation.Action, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "process_execute", Description: "Run a native OS shell command (PowerShell on Windows, /bin/sh on Linux) on an online device. May change files or system state. Limit 65536 UTF-8 bytes after optional standard Base64 decoding. Use file.write_batch for file contents."}, func(ctx context.Context, req *mcp.CallToolRequest, args execArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "process.execute", Output: commandResponse(), Execution: dispatchPolicy(execution.Dispatch, operation.GatewayKey, "execution.inspect"), Effect: operation.Action, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "process_execute", Description: "Run a native OS shell command (PowerShell on Windows, /bin/sh on Linux) on an online device. May change files or system state. Limit 65536 UTF-8 bytes after optional standard Base64 decoding. Use file.write_batch for file contents."}, func(ctx context.Context, req *mcp.CallToolRequest, args execArgs) (*mcp.CallToolResult, any, error) {
 		command, err := decodeExecuteCommand(args)
 		if err != nil {
-			return result(map[string]string{"error": err.Error()}, true), nil, nil
+			return operationFailure(err), nil, nil
 		}
 		r, err := h.execute(ctx, args.DeviceID, command, execution.Dispatch)
 		if err != nil {
-			return result(map[string]string{"error": err.Error()}, true), nil, nil
+			return operationFailure(err), nil, nil
 		}
-		res := result(map[string]any{"task_id": r.TaskID, "device_id": args.DeviceID, "exit_code": r.ExitCode, "stdout": string(r.Stdout), "stderr": string(r.Stderr), "error": r.Error}, r.Error != "")
+		res := result(commandResult{r.TaskID, args.DeviceID, r.ExitCode, string(r.Stdout), string(r.Stderr), r.Error}, r.Error != "")
 		if r.Error == "execution deadline exceeded" {
 			operation.Report(res, operation.Failed, "deadline_exceeded", "")
 		} else if r.Error == "" && r.ExitCode != 0 {
@@ -679,19 +688,7 @@ func main() {
 		log.Fatal("invalid REINOR_MCP_MODE")
 	}
 	reg := operation.New(mode == "dual", h.operationAvailability)
-	operation.Register(reg, m, operation.Spec{Name: "device.list", Output: "inventory", Effect: operation.Read, Version: "3"}, &mcp.Tool{Name: "list_devices", Description: "List known online and offline devices, display names, last seen and 24h command success."}, func(ctx context.Context, req *mcp.CallToolRequest, args noArgs) (*mcp.CallToolResult, any, error) {
-		return result(h.list(), false), nil, nil
-	})
-	operation.Register(reg, m, operation.Spec{Name: "device.capabilities", Output: "providers", Execution: dispatchPolicy(5*time.Second, "", ""), Effect: operation.Read, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "get_device_capabilities", Description: "Probe device capabilities now; support and availability are separate and can change after login."}, func(ctx context.Context, req *mcp.CallToolRequest, args deviceArgs) (*mcp.CallToolResult, any, error) {
-		caps, observed, err := h.deviceCapabilities(ctx, args.DeviceID)
-		if err != nil {
-			return result(map[string]string{"error": err.Error()}, true), nil, nil
-		}
-		out := map[string]any{"device_id": args.DeviceID, "observed_at": observed.Format(time.RFC3339Nano)}
-		putCapabilities(out, caps)
-		out["providers"] = reg.Providers(args.DeviceID)
-		return result(out, false), nil, nil
-	})
+	registerDeviceTools(m, h, reg)
 	registerExecuteTool(m, h, reg)
 	registerUI(m, h, reg)
 	registerHealth(m, h, reg)
@@ -763,4 +760,20 @@ func main() {
 	log.Printf("reinor gateway listening %s; alternate MCP listeners=%d", listen, len(alternates))
 	go h.gatewayReady(listen)
 	log.Fatal(serveMCPListeners(append([]*http.Server{server}, alternates...)))
+}
+
+func registerDeviceTools(m *mcp.Server, h *hub, reg *operation.Registry) {
+	operation.Register(reg, m, operation.Spec{Name: "device.list", Output: deviceResponse("inventory"), Effect: operation.Read, Version: "3"}, &mcp.Tool{Name: "list_devices", Description: "List known online and offline devices, display names, last seen and 24h command success."}, func(ctx context.Context, req *mcp.CallToolRequest, args noArgs) (*mcp.CallToolResult, any, error) {
+		return result(h.list(), false), nil, nil
+	})
+	operation.Register(reg, m, operation.Spec{Name: "device.capabilities", Output: deviceResponse("providers"), Execution: dispatchPolicy(5*time.Second, "", ""), Effect: operation.Read, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "get_device_capabilities", Description: "Probe device capabilities now; support and availability are separate and can change after login."}, func(ctx context.Context, req *mcp.CallToolRequest, args deviceArgs) (*mcp.CallToolResult, any, error) {
+		caps, observed, err := h.deviceCapabilities(ctx, args.DeviceID)
+		if err != nil {
+			return operationFailure(err), nil, nil
+		}
+		out := map[string]any{"device_id": args.DeviceID, "observed_at": observed.Format(time.RFC3339Nano)}
+		putCapabilities(out, caps)
+		out["providers"] = reg.Providers(args.DeviceID)
+		return result(out, false), nil, nil
+	})
 }

@@ -26,7 +26,7 @@ func (h *hub) managed(ctx context.Context, id, feature string, v any) (wire.Enve
 	}
 	h.mu.Unlock()
 	if !ok {
-		return wire.Envelope{}, errors.New("permanent online device with " + feature + " required")
+		return wire.Envelope{}, &operationError{"PROVIDER_UNAVAILABLE", "permanent online device with " + feature + " required"}
 	}
 	b, e := json.Marshal(v)
 	if e != nil || len(b) > 32768 {
@@ -83,10 +83,10 @@ func registerUpgrade(m *mcp.Server, h *hub, reg *operation.Registry) {
 		if action != "status" {
 			policy.Dedup = "release_action"
 		}
-		operation.Register(reg, m, operation.Spec{Name: "update." + leaf, Requires: []string{"online", "permanent", upgrade.Feature}, Output: "release_phase", Execution: policy, Effect: effect, Version: "1"}, &mcp.Tool{Name: "update_" + leaf, Description: "Supervised signed release " + action + ". Specify device_id for an Agent, omit it for Gateway. Poll status after a queued operation. Apply and rollback require explicit owner confirmation and interrupt connections."}, func(ctx context.Context, _ *mcp.CallToolRequest, q upgrade.Request) (*mcp.CallToolResult, any, error) {
+		operation.Register(reg, m, operation.Spec{Name: "update." + leaf, Requires: []string{"online", "permanent", upgrade.Feature}, Output: releaseResponse(action), Execution: policy, Effect: effect, Version: "1"}, &mcp.Tool{Name: "update_" + leaf, Description: "Supervised signed release " + action + ". Specify device_id for an Agent, omit it for Gateway. Poll status after a queued operation. Apply and rollback require explicit owner confirmation and interrupt connections."}, func(ctx context.Context, _ *mcp.CallToolRequest, q upgrade.Request) (*mcp.CallToolResult, any, error) {
 			v, e := h.upgrade(ctx, upgrade.Job{Action: action, Request: q})
 			if e != nil {
-				return result(map[string]string{"error": e.Error()}, true), nil, nil
+				return operationFailure(e), nil, nil
 			}
 			return updateResult(action, v), nil, nil
 		})

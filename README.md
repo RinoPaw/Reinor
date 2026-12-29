@@ -1,5 +1,7 @@
 # Reinor
 
+[Capability contracts](docs/capabilities.md) · Use filtered `discover` to read input and output schemas, execution policy and error codes for each operation.
+
 **Reinor is a personal tool for one owner. Breaking changes are expected. Only the current protocol and tools are supported.** See [development rules](AGENTS.md).
 
 Reinor is a standalone **Model Context Protocol (MCP)** application for managing and executing tasks on enrolled personal devices. It is deliberately separate from the mesh, router, DNS, and proxy infrastructure.

@@ -157,7 +157,7 @@ func TestHeadlessAndUndeclaredCapabilityErrors(t *testing.T) {
 		{"no-capture", capability.Unsupported},
 	} {
 		_, err := h.capture(context.Background(), tc.id, 0, 0, time.Second, nil)
-		var capErr *capabilityDispatchError
+		var capErr *operationError
 		if !errors.As(err, &capErr) || capErr.Code != tc.code {
 			t.Fatalf("%s: code=%s expected, got %v", tc.id, tc.code, err)
 		}

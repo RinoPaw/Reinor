@@ -149,8 +149,8 @@ func TestCapabilityTransport(t *testing.T) {
 	}{
 		{"ui.click", "ui_request", "tap", `{"status":"accepted_unconfirmed","error":"WAIT_TIMEOUT","completed":0}`, "unknown", click},
 		{"ui.batch", "ui_request", "tap", `{"status":"stopped","completed":1,"error":"STALE_STATE"}`, "failed", object{"device_id": "fixture", "state": state, "window_id": 2, "package": "fixture", "steps": []object{{"op": "tap", "text": "first", "wait_text": "next"}, {"op": "tap", "text": "next"}}}},
-		{"window.scroll", "managed", "scroll", `{"action_accepted":true,"matched":true}`, "succeeded", object{"device_id": "fixture", "state": state, "pid": 45, "window_id": 2, "x": 20, "y": 20, "delta": 1}},
-		{"browser.click", "managed", "click", `{"status":"download_started"}`, "accepted", object{"device_id": "fixture", "tab": "tab-1", "request_id": "click-001", "state": state, "text": "download"}},
+		{"window.scroll", "managed", "scroll", `{"window_id":2,"package":"fixture","state":"after","action_accepted":true,"matched":true}`, "succeeded", object{"device_id": "fixture", "state": state, "pid": 45, "window_id": 2, "x": 20, "y": 20, "delta": 1}},
+		{"browser.click", "managed", "click", `{"status":"download_started","tab":"tab-1","state":"after","elements":[]}`, "accepted", object{"device_id": "fixture", "tab": "tab-1", "request_id": "click-001", "state": state, "text": "download"}},
 		{"screen.capture", "capture_screen", "", "", "succeeded", object{"device_id": "fixture"}},
 	} {
 		d := reg.Discover(operation.DiscoverArgs{Operation: tc.name})[0]
@@ -203,6 +203,9 @@ func TestCapabilityTransport(t *testing.T) {
 		receipt, has := content["execution"].(object)
 		if !ok || !has || receipt["state"] != tc.want || receipt["operation"] != tc.name {
 			t.Fatal(tc.name, res)
+		}
+		if code := map[string]string{"ui.click": "WAIT_TIMEOUT", "ui.batch": "STALE_STATE"}[tc.name]; code != "" && receipt["error_code"] != code {
+			t.Fatal(tc.name, receipt)
 		}
 		if tc.name == "screen.capture" && len(res.Content) != 2 {
 			t.Fatal("lost JPEG")

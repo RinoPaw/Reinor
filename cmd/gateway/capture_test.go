@@ -101,7 +101,7 @@ func TestCaptureRejectsHeadlessAgent(t *testing.T) {
 		}},
 	}
 	_, err := h.capture(context.Background(), "linux", 0, 0, time.Second, nil)
-	var capErr *capabilityDispatchError
+	var capErr *operationError
 	if !errors.As(err, &capErr) || capErr.Code != capability.NoDesktopSession {
 		t.Fatalf("expected NO_DESKTOP_SESSION without sending any screenshot request, got %v", err)
 	}

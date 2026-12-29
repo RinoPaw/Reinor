@@ -16,7 +16,7 @@ import (
 func (h *hub) interaction(ctx context.Context, id, feature, op string, v any) *mcp.CallToolResult {
 	r, e := h.managed(ctx, id, feature, v)
 	if e != nil {
-		return result(map[string]string{"error": e.Error()}, true)
+		return operationFailure(e)
 	}
 	var obj map[string]any
 	if json.Unmarshal(r.Stdout, &obj) != nil || obj == nil {
@@ -106,7 +106,7 @@ func registerInteraction(m *mcp.Server, h *hub, reg *operation.Registry) {
 				policy.Recovery = "window.list"
 			}
 		}
-		spec := operation.Spec{Name: "window." + a.op, Version: "1", Effect: operation.Action, Requires: []string{"online", "permanent", ui.WindowFeature}, Fields: "device_id " + a.fields, Required: "device_id " + a.required, Output: a.output, Execution: policy}
+		spec := operation.Spec{Name: "window." + a.op, Version: "1", Effect: operation.Action, Requires: []string{"online", "permanent", ui.WindowFeature}, Fields: "device_id " + a.fields, Required: "device_id " + a.required, Output: windowResponse(a.output), Execution: policy}
 		operation.Register(reg, m, spec, &mcp.Tool{Name: "window_" + a.op, Description: a.description + " Windows only. For pointer actions use fresh ui.observe state, physical x,y and verify matched. Escape stops."}, func(ctx context.Context, _ *mcp.CallToolRequest, q ui.WindowRequest) (*mcp.CallToolResult, any, error) {
 			q.Op = a.op
 			return h.interaction(ctx, q.Device, ui.WindowFeature, q.Op, q), nil, nil
@@ -128,7 +128,7 @@ func registerInteraction(m *mcp.Server, h *hub, reg *operation.Registry) {
 		if a.recover != "" {
 			policy.Dedup = "provider_request_id"
 		}
-		spec := operation.Spec{Name: "browser." + a.op, Version: "1", Effect: operation.Action, Requires: []string{"online", "permanent", browser.Feature}, Fields: "device_id " + a.fields, Required: "device_id " + a.required, Execution: policy, Output: a.output}
+		spec := operation.Spec{Name: "browser." + a.op, Version: "1", Effect: operation.Action, Requires: []string{"online", "permanent", browser.Feature}, Fields: "device_id " + a.fields, Required: "device_id " + a.required, Execution: policy, Output: browserResponse(a.output, a.op, a.recover != "")}
 		operation.Register(reg, m, spec, &mcp.Tool{Name: "browser_" + a.op, Description: a.description + " Isolated Chromium only. Use stable request_id for writes. Select by role/text or CSS. No password entry."}, func(ctx context.Context, _ *mcp.CallToolRequest, q browser.Request) (*mcp.CallToolResult, any, error) {
 			q.Op = a.op
 			return h.interaction(ctx, q.Device, browser.Feature, q.Op, q), nil, nil

@@ -49,6 +49,7 @@ func (j *journal) load(key string) (record, error) {
 	}
 	if j.active[key] {
 		rec.Receipt.State = Running
+		rec.Receipt.ErrorCode = ""
 		rec.Receipt.Evidence = "in_flight"
 	} else if time.Now().After(rec.Until) {
 		if err := os.Remove(j.path(key)); err != nil {
@@ -135,7 +136,7 @@ func (j *journal) claim(key string, d Definition, args any, id string) (*Receipt
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, "JOURNAL_UNAVAILABLE"
 	}
-	rec = record{sig, time.Now().Add(retention), Receipt{ID: id, Name: d.Name, State: Unknown, Evidence: "interrupted", Recovery: d.Execution.Recovery}}
+	rec = record{sig, time.Now().Add(retention), Receipt{ID: id, Name: d.Name, State: Unknown, Evidence: "interrupted", ErrorCode: "OUTCOME_UNKNOWN", Recovery: d.Execution.Recovery}}
 	// An exclusive placeholder also prevents a second Gateway sharing this
 	// directory from dispatching the same key. Incomplete records fail closed.
 	f, err := os.OpenFile(j.path(key), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -171,7 +172,9 @@ func (r *Registry) EnableJournal(m *mcp.Server, dir string) error {
 	}
 	j := &journal{dir: dir, active: map[string]bool{}}
 	r.ledger = j
-	Register(r, m, Spec{Name: "execution.inspect", Version: "1", Effect: Read, Output: "receipt"}, &mcp.Tool{Name: "execution_inspect", Description: "Lookup the last Gateway receipt by request_id within 24h. Never replays. For pending work follow the recovery operation with the returned handle."}, func(_ context.Context, _ *mcp.CallToolRequest, q receiptArgs) (*mcp.CallToolResult, any, error) {
+	out := JSON[Receipt]("receipt")
+	out.Errors = map[string]string{"INVALID_REQUEST_ID": "Check request_id format.", "NO_RECEIPT": "Missing or expired. Do not assume non-execution.", "JOURNAL_UNAVAILABLE": "Check the receipt store."}
+	Register(r, m, Spec{Name: "execution.inspect", Version: "1", Effect: Read, Output: out}, &mcp.Tool{Name: "execution_inspect", Description: "Lookup the last Gateway receipt by request_id within 24h. Never replays. For pending work follow the recovery operation with the returned handle."}, func(_ context.Context, _ *mcp.CallToolRequest, q receiptArgs) (*mcp.CallToolResult, any, error) {
 		if !validKey.MatchString(q.Key) {
 			return failure("INVALID_REQUEST_ID", "expected 16..80 URL-safe characters"), nil, nil
 		}

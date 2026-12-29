@@ -23,7 +23,7 @@ func TestSingleExecutionAcrossEntrypointsAndRestart(t *testing.T) {
 		if err := r.EnableJournal(nil, dir); err != nil {
 			t.Fatal(err)
 		}
-		Register(r, nil, Spec{Name: "sample.run", Version: "1", Effect: Action, Output: "verified", Execution: Policy{Dedup: GatewayKey, Recovery: "sample.inspect"}}, &mcp.Tool{Name: "run_sample"}, func(ctx context.Context, _ *mcp.CallToolRequest, args sampleArgs) (*mcp.CallToolResult, any, error) {
+		Register(r, nil, Spec{Name: "sample.run", Version: "1", Effect: Action, Output: JSON[sampleArgs]("verified"), Execution: Policy{Dedup: GatewayKey, Recovery: "sample.inspect"}}, &mcp.Tool{Name: "run_sample"}, func(ctx context.Context, _ *mcp.CallToolRequest, args sampleArgs) (*mcp.CallToolResult, any, error) {
 			if count.Add(1) == 1 {
 				close(started)
 				<-release
@@ -131,7 +131,7 @@ func TestExpiredAndInterruptedReceipt(t *testing.T) {
 func TestContractRevisionIncludesPolicy(t *testing.T) {
 	revision := func(timeout int64) string {
 		r := New(false, nil)
-		Register(r, nil, Spec{Output: "sample", Name: "sample.run", Version: "1", Effect: Action, Execution: Policy{WorkMS: timeout}}, &mcp.Tool{Name: "sample_run"}, func(context.Context, *mcp.CallToolRequest, sampleArgs) (*mcp.CallToolResult, any, error) {
+		Register(r, nil, Spec{Output: JSON[sampleArgs]("sample"), Name: "sample.run", Version: "1", Effect: Action, Execution: Policy{WorkMS: timeout}}, &mcp.Tool{Name: "sample_run"}, func(context.Context, *mcp.CallToolRequest, sampleArgs) (*mcp.CallToolResult, any, error) {
 			return nil, nil, nil
 		})
 		d := r.Discover(DiscoverArgs{Operation: "sample.run"})[0]
