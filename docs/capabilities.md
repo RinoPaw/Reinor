@@ -75,7 +75,23 @@ response explicitly. Include known backend codes in the response contract.
 The Gateway records declared codes only. Other errors are classified by
 state as `REJECTED`, `FAILED` or `OUTCOME_UNKNOWN`. Discovery failures
 before selecting a leaf, such as `UNKNOWN_OPERATION` and `STALE_TOOL`,
-are transport-level signals to refresh the catalog.
+are transport-level signals to refresh the catalog. A cached tool call is
+rejected before dispatch. For `STALE_TOOL`, read `execution.operation` and
+`execution.recovery`, discover that operation and check the returned schema.
+The structured `output.entrypoint` identifies `query` or `invoke`. Never
+automatically replay an action.
+
+## Event and inventory changes
+
+Rediscover `device.list` and `device.inspect` after upgrading. Reconnect counts
+exclude the first connection of each device in a fresh Gateway process.
+Historical last-seen and disconnect times still survive a restart.
+
+Discover `event.publish` and `event.deliveries` on the upgraded Gateway.
+An accepted publication means that a delivery was queued. Use the receipt
+handle as `event_id` to inspect webhook outcomes. A successful call with
+zero new deliveries does not confirm receipt. See [event setup](openai-tunnel-events.md).
+The Agent wire format is unchanged.
 
 ## Example
 

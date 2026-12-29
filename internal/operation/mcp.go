@@ -70,7 +70,13 @@ func (r *Registry) rejectCachedTools(next mcp.MethodHandler) mcp.MethodHandler {
 					target = "invoke"
 				}
 				log.Printf("mcp cached_tool operation=%s dispatched=false", d.Name)
-				return rejected(d.Name, "STALE_TOOL", "Not dispatched. Refresh tools/list, call discover for "+d.Name+", then review its schema and revision before using "+target+"."), nil
+				res := rejected(d.Name, "STALE_TOOL", "Not dispatched. Refresh tools/list, call discover for "+d.Name+", then review its schema and revision before using "+target+".")
+				// Some clients expose only the structured receipt on a tool error.
+				reply := res.StructuredContent.(envelope)
+				reply.Execution.Recovery = "discover"
+				reply.Output = map[string]string{"operation": d.Name, "entrypoint": target}
+				res.StructuredContent = reply
+				return res, nil
 			}
 		}
 		return next(ctx, method, req)

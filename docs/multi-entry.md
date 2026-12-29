@@ -24,6 +24,18 @@ MCP request use the configured origin; their short-lived path and shared
 transfer state are unchanged. They do not expose device enrollment or the
 Agent WebSocket. The single gateway remains a shared point of failure.
 
+## OpenAI Tunnel entry
+
+`REINOR_OPENAI_TUNNEL` is a single-entry variant of the same mechanism
+for OpenAI `tunnel-client` (see `docs/openai-tunnel-events.md`): one
+JSON object `{"origin": ..., "listen": "127.0.0.1:<port>"}` with its own
+OAuth issuer and registry. It differs from an alternate entry in one
+respect only: its loopback listener does not require
+`X-Forwarded-Proto: https`, because the peer is the local tunnel-client
+process rather than a TLS-terminating proxy. Its `/mcp` route is still
+OAuth protected, and the primary owner bearer token is not accepted on
+it — register and authorize separately for the tunnel origin.
+
 ## Rollout acceptance
 
 1. Keep the existing public entry and enrolled devices unchanged. Verify the

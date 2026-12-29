@@ -14,6 +14,7 @@ import (
 
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
+	"github.com/RinoPaw/Reinor/internal/events"
 	"github.com/RinoPaw/Reinor/internal/execution"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/task"
@@ -166,12 +167,12 @@ func submitTask(h *hub, s *task.Store, args submitTaskArgs) (task.Record, error)
 	return r, nil
 }
 func runTask(h *hub, s *task.Store, a *agent, r task.Record, cmd string) {
-	update := func(status task.Status, exit *int32, out, stderr, message string) bool {
+	update := func(status task.Status, exit *int32, out, stderr, message string) {
 		if err := s.Update(r.ID, status, exit, out, stderr, message); err != nil {
 			log.Printf("persist task %s: %v", r.ID, err)
-			return false
+			return
 		}
-		return true
+		h.emitTaskTerminal(r, status, exit)
 	}
 	dispatched := false
 	onDispatch := func() error {
@@ -211,8 +212,32 @@ func runTask(h *hub, s *task.Store, a *agent, r task.Record, cmd string) {
 		update(task.Unknown, nil, "", "", "unexpected task response")
 		return
 	}
-	update(finalStatus(reply), &reply.ExitCode, string(reply.Stdout), string(reply.Stderr), reply.Error)
+	status := finalStatus(reply)
+	update(status, &reply.ExitCode, string(reply.Stdout), string(reply.Stderr), reply.Error)
 }
+
+// emitTaskTerminal publishes task.completed or task.failed for a terminal
+// task. Unknown outcomes are not published: the outcome is genuinely
+// unknown, not a failure.
+func (h *hub) emitTaskTerminal(r task.Record, status task.Status, exitCode *int32) {
+	data := map[string]any{"task_id": r.ID, "device_id": r.DeviceID, "status": string(status)}
+	var name string
+	switch status {
+	case task.Succeeded:
+		name = events.TaskCompleted
+		if exitCode != nil {
+			data["exit_code"] = *exitCode
+		}
+	case task.Failed, task.Cancelled, task.TimedOut:
+		name = events.TaskFailed
+	default:
+		return
+	}
+	if ev, ok := newEvent(name, data); ok {
+		h.publish(ev)
+	}
+}
+
 func finalStatus(reply wire.Envelope) task.Status {
 	status := task.Succeeded
 	if reply.Error == "task cancelled" {
@@ -251,6 +276,8 @@ func (h *hub) reconcile(ctx context.Context, s *task.Store, r task.Record) task.
 	if err == nil && v.Type == "result" && v.Feature == "receipt-v1" && v.TransferID == q.TransferID {
 		if err = s.Reconcile(r, finalStatus(v), v.ExitCode, string(v.Stdout), string(v.Stderr), v.Error); err != nil {
 			log.Printf("receipt rejected for task %s: %v", r.ID, err)
+		} else {
+			h.emitTaskTerminal(r, finalStatus(v), &v.ExitCode)
 		}
 		if updated, ok := s.Get(r.ID); ok {
 			return updated

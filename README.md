@@ -117,6 +117,10 @@ Keep the issuer and registry paths unchanged during an upgrade. New clients that
 
 For optional independently authorized MCP ingress origins, see [MCP multi-entry pilot](docs/multi-entry.md). Existing deployments need not change their current issuer or URL.
 
+## OpenAI Secure MCP Tunnel and MCP Events
+
+The optional OpenAI tunnel listener shares the same Gateway as the public endpoint. Both expose seven webhook events. Authorized producers can use `event.publish` to report experiment outcomes or collaboration updates and `event.deliveries` to check receipts. See [setup and end-to-end verification](docs/openai-tunnel-events.md) for OAuth, retries, limitations and the Dot test.
+
 The Agent executes PowerShell on Windows and `/bin/sh` on Linux, using the operating-system permissions of the Agent account. Reinor does not implement per-device privilege management; host sudo permissions remain controlled by the operating system. The MCP control surface must require authorization, restrict trusted clients, and never expose anonymous remote execution.
 
 Keep live enrollment tickets, OAuth tokens, owner credentials and generated configuration **outside Git**, even for private repositories.

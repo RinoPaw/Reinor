@@ -48,3 +48,25 @@ func TestOnlyActionable(t *testing.T) {
 		t.Fatal("approved stale join")
 	}
 }
+
+func TestReconnectsOnlyCountRegistrationsInThisProcess(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devices")
+	j := &joinStore{}
+	for restart := 0; restart < 2; restart++ {
+		h := newHub()
+		if err := h.loadInventory(path, j); err != nil {
+			t.Fatal(err)
+		}
+		if restart > 0 && h.health("saved")["last_seen"] == nil {
+			t.Fatal("last_seen was not restored")
+		}
+		for count := uint64(0); count < 3; count++ {
+			a := &agent{id: "saved", os: "linux", done: make(chan struct{})}
+			h.register(a)
+			if got := h.health(a.id)["reconnects_since_gateway_start"]; got != count {
+				t.Fatalf("restart %d got %v reconnects, want %d", restart, got, count)
+			}
+			h.remove(a)
+		}
+	}
+}

@@ -82,7 +82,7 @@ func alternateHTTPS(next http.Handler) http.Handler {
 	})
 }
 
-func alternateMCPServers(entries []alternateEntry, owner, registryDir string, m *mcp.Server, primaryMux *http.ServeMux, transfersEnabled bool) ([]*http.Server, error) {
+func alternateMCPServers(entries []alternateEntry, owner, registryDir string, m *mcp.Server, primaryMux *http.ServeMux, transfersEnabled bool, issuers oauthlocal.Authorities) ([]*http.Server, error) {
 	servers := make([]*http.Server, 0, len(entries))
 	for _, entry := range entries {
 		// Avoid deriving a filesystem path from a host name. Each issuer keeps
@@ -92,6 +92,7 @@ func alternateMCPServers(entries []alternateEntry, owner, registryDir string, m 
 		if err != nil {
 			return nil, err
 		}
+		issuers[entry.Origin] = login
 		var transfers http.Handler
 		if transfersEnabled {
 			transfers = primaryMux
@@ -100,6 +101,65 @@ func alternateMCPServers(entries []alternateEntry, owner, registryDir string, m 
 		servers = append(servers, &http.Server{Addr: entry.Listen, Handler: alternateHTTPS(mux), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second})
 	}
 	return servers, nil
+}
+
+// parseTunnelEntry reads the optional OpenAI Secure MCP Tunnel entry:
+// one JSON object {"origin": ..., "listen": "127.0.0.1:<port>"}. Unset
+// means no tunnel listener and zero behaviour change. The entry reuses
+// the alternate-entry validation (explicit HTTPS origin, loopback-only
+// listener, no duplicates) but gets its own listener without the
+// alternateHTTPS X-Forwarded-Proto requirement: tunnel-client connects
+// over plain HTTP loopback as a local process, and the tunnel itself is
+// the authenticated ingress. The /mcp route on it is still OAuth
+// protected, exactly like every other entry.
+func parseTunnelEntry(raw, primaryListen string, alternates []alternateEntry, primaryOrigin string) (*alternateEntry, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var entry alternateEntry
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&entry); err != nil || !json.Valid([]byte(raw)) {
+		return nil, errors.New("REINOR_OPENAI_TUNNEL must be a JSON object with origin/listen")
+	}
+	if err := oauthlocal.ValidateOrigin(entry.Origin); err != nil {
+		return nil, err
+	}
+	host, port, err := net.SplitHostPort(entry.Listen)
+	if err != nil || host != "127.0.0.1" || port == "" {
+		return nil, errors.New("OpenAI tunnel entry must use an explicit IPv4 loopback listener")
+	}
+	addr, err := net.ResolveTCPAddr("tcp4", entry.Listen)
+	if err != nil || addr.Port == 0 || entry.Listen != addr.String() {
+		return nil, errors.New("OpenAI tunnel listener must have a canonical numeric port")
+	}
+	if entry.Origin == primaryOrigin || entry.Listen == primaryListen {
+		return nil, errors.New("duplicate MCP origin or listener")
+	}
+	for _, other := range alternates {
+		if entry.Origin == other.Origin || entry.Listen == other.Listen {
+			return nil, errors.New("duplicate MCP origin or listener")
+		}
+	}
+	return &entry, nil
+}
+
+// tunnelMCPServer builds the loopback listener for tunnel-client. Unlike
+// alternate entries it does not require X-Forwarded-Proto: https, because
+// the peer is the local tunnel-client process, not a TLS-terminating proxy.
+func tunnelMCPServer(entry alternateEntry, owner, registryDir string, m *mcp.Server, primaryMux *http.ServeMux, transfersEnabled bool, issuers oauthlocal.Authorities) (*http.Server, error) {
+	id := sha256.Sum256([]byte(entry.Origin))
+	login, err := oauthlocal.NewForOrigin(owner, filepath.Join(registryDir, fmt.Sprintf("oauth-clients-%x.json", id)), entry.Origin)
+	if err != nil {
+		return nil, err
+	}
+	issuers[entry.Origin] = login
+	var transfers http.Handler
+	if transfersEnabled {
+		transfers = primaryMux
+	}
+	mux := alternateMCPMux(login, newMCPHandlerForOrigin(m, entry.Origin), transfers)
+	return &http.Server{Addr: entry.Listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}, nil
 }
 
 // The primary listener is authoritative. A failed alternate bind or

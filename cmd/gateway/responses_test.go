@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/RinoPaw/Reinor/internal/events"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/task"
 	"github.com/RinoPaw/Reinor/internal/upgrade"
@@ -31,9 +32,14 @@ func TestResponseContracts(t *testing.T) {
 	registerFileTools(m, h, r)
 	registerV2Tools(m, &v2Manager{}, r)
 	registerTaskTools(m, h, &task.Store{}, r)
+	store, err := events.Open(t.TempDir() + "/events.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	registerEventOperations(m, r, events.NewDispatcher(store))
 	r.Install(m)
 	index := r.Discover(operation.DiscoverArgs{})
-	if len(index) != 58 {
+	if len(index) != 60 {
 		t.Fatalf("review coverage for %d operations", len(index))
 	}
 	for _, item := range index {
@@ -58,7 +64,7 @@ func TestResponseContracts(t *testing.T) {
 	server := httptest.NewServer(newMCPHandler(m))
 	defer server.Close()
 	url := server.URL + "/mcp"
-	for _, name := range []string{"device.list", "device.inspect", "device.events", "task.list", "enrollment.list", "file.list_transfers"} {
+	for _, name := range []string{"device.list", "device.inspect", "device.events", "task.list", "enrollment.list", "file.list_transfers", "event.deliveries"} {
 		catalog := testJoinMCP(t, url, "discover", map[string]any{"operation": name})
 		def := catalog["operations"].([]any)[0].(map[string]any)
 		if def["output_schema"] == nil || def["errors"] == nil {
