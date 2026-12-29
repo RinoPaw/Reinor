@@ -27,7 +27,7 @@ jobs:
       - name: Set up Android SDK and NDK
         uses: android-actions/setup-android@v3
         with:
-          packages: ndk;28.2.13676358
+          packages: 'ndk;28.2.13676358 platforms;android-36 build-tools;36.0.0'
           accept-android-sdk-licenses: true
       - name: Build current platforms
         run: |
@@ -38,24 +38,27 @@ jobs:
           GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o dist/reinor-gateway-linux-arm64 ./cmd/gateway
           GOOS=windows GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o dist/reinor-windows-amd64.exe ./cmd/agent
           GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o dist/reinor-linux-amd64 ./cmd/agent
+          GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o dist/reinor-linux-arm64 ./cmd/agent
           GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o dist/reinor-darwin-amd64 ./cmd/agent
           GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o dist/reinor-darwin-arm64 ./cmd/agent
+          for arch in amd64 arm64; do
+            GOOS=linux GOARCH="$arch" go build -trimpath -ldflags='-s -w' -o "dist/reinor-supervisor-linux-$arch" ./cmd/supervisor
+          done
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o dist/reinor-supervisor-windows-amd64.exe ./cmd/supervisor
+          python3 android/build.py
           CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" go build -trimpath -ldflags='-s -w' -o dist/reinor-android-arm64 ./cmd/agent
-      - uses: actions/checkout@v4
-        with:
-          ref: e2b363428810ee78bb8a239ab1e37ba0b2f025a0
-          path: win7-source
       - uses: actions/setup-go@v6
         with:
           go-version: '1.20.14'
-          cache-dependency-path: win7-source/go.win7.sum
-      - name: Build Windows 7
-        working-directory: win7-source
+          cache-dependency-path: go.win7.sum
+      - name: Build Windows 7 x86 from this tag
         run: |
-          go test -modfile=go.win7.mod ./cmd/agent ./internal/wire
-          go vet -modfile=go.win7.mod ./cmd/agent ./internal/wire
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 GOAMD64=v1 go build -modfile=go.win7.mod -trimpath -ldflags='-s -w' -o ../dist/reinor-win7-amd64.exe ./cmd/agent
-          CGO_ENABLED=0 GOOS=windows GOARCH=386 go build -modfile=go.win7.mod -trimpath -ldflags='-s -w' -o ../dist/reinor-win7-386.exe ./cmd/agent
+          set -eu
+          go test -mod=readonly -modfile=go.win7.mod ./cmd/agent ./internal/desktop ./internal/dispatch ./internal/capability ./internal/wire
+          CGO_ENABLED=0 GOOS=windows GOARCH=386 go build -mod=readonly -modfile=go.win7.mod -trimpath -ldflags='-s -w' -o dist/reinor-win7-386.exe ./cmd/agent
+          objdump -f dist/reinor-win7-386.exe | grep -F 'file format pei-i386'
+          objdump -p dist/reinor-win7-386.exe | grep -E '^MajorSubsystemVersion[[:space:]]+6$'
+          objdump -p dist/reinor-win7-386.exe | grep -E '^MinorSubsystemVersion[[:space:]]+1$'
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,16 +66,25 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          files=(reinor-windows-amd64.exe reinor-win7-amd64.exe reinor-win7-386.exe reinor-linux-amd64 reinor-darwin-amd64 reinor-darwin-arm64 reinor-android-arm64 reinor-gateway-linux-amd64 reinor-gateway-linux-arm64)
+          files=(reinor-supervisor-linux-amd64 reinor-supervisor-linux-arm64 reinor-supervisor-windows-amd64.exe reinor-windows-amd64.exe reinor-win7-386.exe reinor-linux-amd64 reinor-linux-arm64 reinor-darwin-amd64 reinor-darwin-arm64 reinor-android-arm64 reinor-gateway-linux-amd64 reinor-gateway-linux-arm64)
           sha256sum "${files[@]}" > SHA256SUMS
           cat > release-notes.md <<'NOTES'
+          ## Upgrade order
+          Breaking capability contracts. Update Gateway, Agents and clients together. Refresh MCP tools and all operation revisions. Use process.execute, screen.capture, the new inspect operations and individual browser, window and UI actions. Keep the .executions directory beside the join database when restarting the Gateway.
+
+          See [migration and verification](https://github.com/RinoPaw/Reinor/blob/main/docs/capabilities.md) and [platform setup](https://github.com/RinoPaw/Reinor/blob/main/docs/managed-devices.md).
+
+          Each device runs up to four commands by default. Async tasks leave one slot available for synchronous commands. File operations, screen capture and capability checks have independent limits. See [task execution](https://github.com/RinoPaw/Reinor/blob/main/docs/tasks.md).
+
+          Synchronous commands also receive cancellation when the HTTP client disconnects.
+
           ## Windows
           - `reinor-windows-amd64.exe`: Windows 10/11 x64
-          - `reinor-win7-amd64.exe`: Windows 7 x64
-          - `reinor-win7-386.exe`: Windows 7 x86
+          - `reinor-win7-386.exe`: Windows 7 x86 (32-bit), built from this tag with Go 1.20.14. This runtime no longer receives security updates.
 
           ## Linux
           - `reinor-linux-amd64`: Linux x86-64
+          - `reinor-linux-arm64`: Linux ARM64
 
           ## macOS
           - `reinor-darwin-amd64`: Intel Mac
@@ -85,7 +97,7 @@ jobs:
           - `reinor-gateway-linux-amd64`: Linux x86-64
           - `reinor-gateway-linux-arm64`: Linux ARM64
 
-          All binaries are built in GitHub Actions with stripped debug information. Windows 7 uses Go 1.20.14 and compatibility revision `e2b3634`; other builds use the tagged source. Verify with `SHA256SUMS`.
+          All binaries are built in GitHub Actions with stripped debug information. All builds use the tagged source. Verify with `SHA256SUMS`.
           NOTES
           extra=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then extra+=(--prerelease); fi

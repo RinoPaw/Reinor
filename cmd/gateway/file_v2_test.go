@@ -42,7 +42,7 @@ func TestFileV2BinaryRoundTrip(t *testing.T) {
 	}
 	defer c.CloseNow()
 	caps, _ := capability.Encode([]capability.Status{{ID: capability.FileV2, Supported: true, Available: true}})
-	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", DeviceID: "file-v2-test", OS: "linux", Capabilities: caps})
+	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", CommandSlots: 4, DeviceID: "file-v2-test", OS: "linux", Capabilities: caps})
 	if err = c.Write(ctx, websocket.MessageBinary, hello); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestFileV2UploadRoundTrip(t *testing.T) {
 	}
 	defer c.CloseNow()
 	caps, _ := capability.Encode([]capability.Status{{ID: capability.FileV2, Supported: true, Available: true}})
-	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", DeviceID: "upload-test", OS: "linux", Capabilities: caps})
+	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", CommandSlots: 4, DeviceID: "upload-test", OS: "linux", Capabilities: caps})
 	if err = c.Write(ctx, websocket.MessageBinary, hello); err != nil {
 		t.Fatal(err)
 	}

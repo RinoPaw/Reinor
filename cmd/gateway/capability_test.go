@@ -22,7 +22,7 @@ func testDeviceSocket(t *testing.T, h *hub, id, osName string, statuses []capabi
 	mux.HandleFunc("/agent/ws", func(w http.ResponseWriter, r *http.Request) { h.serveAgent(w, r, token, nil) })
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	t.Cleanup(cancel)
 	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/agent/ws"
 	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}}})
@@ -34,7 +34,7 @@ func testDeviceSocket(t *testing.T, h *hub, id, osName string, statuses []capabi
 	if err != nil {
 		t.Fatal(err)
 	}
-	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", DeviceID: id, OS: osName, Capabilities: payload})
+	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", CommandSlots: 4, DeviceID: id, OS: osName, Feature: "file-v1", Capabilities: payload})
 	if err := conn.Write(ctx, websocket.MessageBinary, hello); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestGatewayRoutesByCapabilityAcrossOS(t *testing.T) {
 	done := make(chan wire.Envelope, 1)
 	fail := make(chan error, 1)
 	go func() {
-		response, err := h.capture(ctx, "future-linux-desktop", 720, 55, 3*time.Second)
+		response, err := h.capture(ctx, "future-linux-desktop", 720, 55, 3*time.Second, nil)
 		if err != nil {
 			fail <- err
 			return
@@ -156,15 +156,25 @@ func TestHeadlessAndUndeclaredCapabilityErrors(t *testing.T) {
 		{"headless", capability.NoDesktopSession},
 		{"no-capture", capability.Unsupported},
 	} {
-		_, err := h.capture(context.Background(), tc.id, 0, 0, time.Second)
-		var capErr *capabilityDispatchError
+		_, err := h.capture(context.Background(), tc.id, 0, 0, time.Second, nil)
+		var capErr *operationError
 		if !errors.As(err, &capErr) || capErr.Code != tc.code {
 			t.Fatalf("%s: code=%s expected, got %v", tc.id, tc.code, err)
 		}
 	}
 }
 
-func TestGatewayRejectsMissingCapabilities(t *testing.T) {
+func TestGatewayRejectsInvalidAnnouncements(t *testing.T) {
+	for _, frame := range []wire.Envelope{
+		{Type: "hello", CommandSlots: 4, DeviceID: "missing-caps", OS: "windows"},
+		{Type: "hello", DeviceID: "old-agent", OS: "linux", Capabilities: []byte("[]")},
+		{Type: "hello", CommandSlots: 17, DeviceID: "oversize", OS: "linux", Capabilities: []byte("[]")},
+	} {
+		t.Run(frame.DeviceID, func(t *testing.T) { checkRejectedHello(t, frame) })
+	}
+}
+
+func checkRejectedHello(t *testing.T, frame wire.Envelope) {
 	h := newHub()
 	const token = "capabilities-test-token-with-sufficient-length"
 	mux := http.NewServeMux()
@@ -178,7 +188,7 @@ func TestGatewayRejectsMissingCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.CloseNow()
-	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", DeviceID: "missing-caps", OS: "windows"})
+	hello, _ := wire.Marshal(frame)
 	if err := conn.Write(ctx, websocket.MessageBinary, hello); err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,7 @@ import (
 func TestFileEnvelopeRoundTrip(t *testing.T) {
 	original := Envelope{
 		Type: "file_read", TaskID: "task-1", TransferID: "0123456789abcdef0123456789abcdef",
-		Path: "C:\\Users\\rino\\Desktop\\文件.xlsx", Data: []byte{0, 1, 255, 200},
+		Path: "C:\\Users\\demo\\Desktop\\文件.xlsx", Data: []byte{0, 1, 255, 200},
 		Offset: 1<<32 + 12, Size: 4 << 30, SHA256: "0123456789abcdef",
 		Feature: "file-v1",
 	}

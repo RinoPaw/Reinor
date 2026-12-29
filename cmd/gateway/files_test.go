@@ -37,7 +37,7 @@ func TestGatewayFileRequestRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.CloseNow()
-	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", DeviceID: "test-files", OS: "windows", Feature: "file-v1", Capabilities: []byte("[]")})
+	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", CommandSlots: 4, DeviceID: "test-files", OS: "windows", Feature: "file-v1", Capabilities: []byte("[]")})
 	if err := conn.Write(ctx, websocket.MessageBinary, hello); err != nil {
 		t.Fatal(err)
 	}

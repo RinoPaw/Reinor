@@ -46,6 +46,10 @@ func TestVerifiedAgentUpdate(t *testing.T) {
 	}
 	check(target, "new binary")
 	check(target+".previous", "old binary")
+	if err := replaceAgentExecutable(target, strings.NewReader("new binary"), next, false); err != nil {
+		t.Fatal("retry failed:", err)
+	}
+	check(target+".previous", "old binary")
 	check(credential, "enrollment")
 	if info, err := os.Stat(target); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm()&0100 == 0) {
 		t.Fatalf("executable permission lost: %v, %v", info, err)

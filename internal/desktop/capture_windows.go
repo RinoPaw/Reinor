@@ -67,8 +67,7 @@ func metric(id int) int {
 }
 
 // CaptureScreen captures the Windows virtual desktop with physical-pixel
-// coordinates. The thread-scoped DPI context is restored before returning;
-// no process-wide DPI mode is changed. This requires an interactive desktop.
+// coordinates. This requires an interactive desktop.
 func CaptureScreen(maxWidth, quality int) (Screenshot, error) {
 	maxWidth, quality, err := normalizeOptions(maxWidth, quality)
 	if err != nil {
@@ -77,12 +76,11 @@ func CaptureScreen(maxWidth, quality int) (Screenshot, error) {
 
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
-	previous, _, callErr := setThreadDPIAwarenessContext.Call(^uintptr(3))
-	if previous == 0 {
-		return Screenshot{}, fmt.Errorf("enable per-monitor DPI awareness: %v", callErr)
+	restore, err := enterDPI(setThreadDPIAwarenessContext)
+	if err != nil {
+		return Screenshot{}, err
 	}
-	defer setThreadDPIAwarenessContext.Call(previous)
+	defer restore()
 
 	x, y := metric(smXVirtualScreen), metric(smYVirtualScreen)
 	physicalWidth, physicalHeight := metric(smCXVirtualScreen), metric(smCYVirtualScreen)

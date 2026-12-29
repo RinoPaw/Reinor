@@ -2,11 +2,14 @@
 
 Gateway owns operation definitions and execution. The MCP transport exposes
 three stable tools in dynamic mode. Operations are registered at startup
-from typed Go handlers, with input schemas generated from those types.
+from typed Go handlers, with generated input schemas and compiled response contracts.
+See [capability contracts](capabilities.md) for the current object tree,
+execution receipts, request IDs and migration steps.
 
 - discover(namespace?, operation?, device_id?): return the current catalog.
-  With no namespace or operation filter, return a compact index without input
-  schemas. Device availability is an advisory snapshot, not authorization.
+  With no namespace or operation filter, return a compact index and the generated `tree`.
+  A device filter projects provider state from one snapshot. Use filtered
+  discovery to see the input and output schemas, error codes and execution policy.
 - query(operation, revision, arguments): call a registered read operation.
 - invoke(operation, revision, arguments): call a registered action. Actions
   may modify devices or disclose data. Client confirmation requirements remain
@@ -31,7 +34,7 @@ temporary session restrictions and Agent operating system privileges remain
 in force. query and invoke describe effects; query rejects action operations.
 File download, desktop capture and retrieval of bearer download credentials
 are actions because they can disclose data. Dynamic call logs contain the
-operation name, effect and success, not arguments, outputs or credentials.
+operation name, effect and execution state. Arguments, outputs and credentials are excluded.
 
 ## Deployment
 
@@ -49,3 +52,10 @@ the file subsystem migration is completed.
 Registration is performed before serving requests; the catalog changes on
 Gateway upgrades, not by hot-registering arbitrary remote code. No Agent
 protocol or credentials are changed by this migration.
+
+Discovery also returns catalog_revision. Pass it as if_revision with the same
+filters to receive unchanged=true when the filtered response is unchanged.
+The first JSON text block of a fresh non-error response follows `output_schema`.
+Look up `structuredContent.execution.error_code` in the operation’s `errors` map.
+A stale operation revision returns STALE_REVISION and the current definition
+without dispatch. Review the new schema and effect before calling again.

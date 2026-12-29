@@ -174,3 +174,18 @@ func TestIdleUploadExpiration(t *testing.T) {
 		t.Fatal("expired transfer remained active")
 	}
 }
+
+func TestUploadActivityRefreshesIdleDeadline(t *testing.T) {
+	s := newFileTransfers()
+	defer s.closeAll()
+	path := filepath.Join(t.TempDir(), "active")
+	requireOK(t, s.handle(wire.Envelope{Type: "file_start", TransferID: testID, Path: path, Size: 1, SHA256: digest([]byte{1})}))
+	s.reapExpired(time.Now())
+	if s.uploads[testID] == nil {
+		t.Fatal("new upload expired")
+	}
+	s.uploads[testID].updatedAt = time.Now().Add(-uploadIdleTTL)
+	requireOK(t, s.handle(wire.Envelope{Type: "file_chunk", TransferID: testID, Data: []byte{1}}))
+	s.reapExpired(time.Now())
+	requireOK(t, s.handle(wire.Envelope{Type: "file_finish", TransferID: testID}))
+}

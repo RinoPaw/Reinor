@@ -19,9 +19,9 @@ import (
 )
 
 const (
- approvalDomain = "Reinor/v1/enroll\x00"
- requestDomain = "Reinor/v1/request\x00"
- commandDomain = "Reinor/v1/execute\x00"
+ approvalDomain = "RinoMesh/v1/enroll\x00"
+ requestDomain = "RinoMesh/v1/request\x00"
+ commandDomain = "RinoMesh/v1/execute\x00"
 )
 
 type DeviceIdentity struct {

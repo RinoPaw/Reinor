@@ -5,7 +5,7 @@ import (
  "testing"
 )
 func TestRoundTrip(t *testing.T) {
- original:=Envelope{Type:"result",DeviceID:"rino-pc",TaskID:"t1",Command:"hostname",ExitCode:-1,Stdout:[]byte("ok"),Stderr:[]byte("bad"),TimeoutMS:20000,OS:"windows",Error:"none"}
+ original:=Envelope{Type:"result",DeviceID:"workstation-demo",TaskID:"t1",Command:"hostname",ExitCode:-1,Stdout:[]byte("ok"),Stderr:[]byte("bad"),TimeoutMS:20000,OS:"windows",Error:"none"}
  data,err:=Marshal(original)
  if err!=nil{t.Fatal(err)}
  got,err:=Unmarshal(data)

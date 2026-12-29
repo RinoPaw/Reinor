@@ -31,6 +31,10 @@ func testJoinRequest(t *testing.T, endpoint string, body any) (int, map[string]a
 }
 func testJoinMCP(t *testing.T, endpoint, name string, args any) map[string]any {
 	t.Helper()
+	return testMCPBody[map[string]any](t, endpoint, name, args)
+}
+func testMCPBody[T any](t *testing.T, endpoint, name string, args any) T {
+	t.Helper()
 	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
 	request, _ := http.NewRequest("POST", endpoint, bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
@@ -57,7 +61,7 @@ func testJoinMCP(t *testing.T, endpoint, name string, args any) map[string]any {
 	if len(out.Result.Content) != 1 {
 		t.Fatal("unexpected MCP response")
 	}
-	var result map[string]any
+	var result T
 	if err := json.Unmarshal([]byte(out.Result.Content[0].Text), &result); err != nil {
 		t.Fatalf("bad MCP result: %v", err)
 	}
@@ -118,7 +122,7 @@ func TestSingleGatewayJoinToExecute(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.CloseNow()
-	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", DeviceID: "test-device-joined", OS: "windows", Capabilities: []byte(`[{"id":"desktop.capture","supported":true,"available":true}]`)})
+	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", CommandSlots: 4, DeviceID: "test-device-joined", OS: "windows", Capabilities: []byte(`[{"id":"desktop.capture","supported":true,"available":true}]`)})
 	if err := conn.Write(ctx, websocket.MessageBinary, hello); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +195,7 @@ func TestJoinThroughExistingWebSocketEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.CloseNow()
-	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", DeviceID: "pc-joined", OS: "windows", Capabilities: []byte(`[{"id":"desktop.capture","supported":true,"available":true}]`)})
+	hello, _ := wire.Marshal(wire.Envelope{Type: "hello", CommandSlots: 4, DeviceID: "pc-joined", OS: "windows", Capabilities: []byte(`[{"id":"desktop.capture","supported":true,"available":true}]`)})
 	if err := conn.Write(ctx, websocket.MessageBinary, hello); err != nil {
 		t.Fatal(err)
 	}

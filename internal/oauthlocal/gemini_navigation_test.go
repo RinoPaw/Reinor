@@ -16,7 +16,7 @@ import (
 
 func TestGeminiConsentImmediateNavigationPreservesState(t *testing.T) {
 	owner := strings.Repeat("x", 64)
-	s, err := New(owner, filepath.Join(t.TempDir(), "clients.json"))
+	s, err := newTestPrimary(owner, filepath.Join(t.TempDir(), "clients.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestGeminiConsentImmediateNavigationPreservesState(t *testing.T) {
 	defer server.Close()
 	client := server.Client()
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
-	callback := "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-105635764049000022585-xuhuaai_top"
+	callback := "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-fixture-example_org"
 	reg, _ := json.Marshal(map[string]any{"redirect_uris": []string{callback}, "client_name": "Gemini", "token_endpoint_auth_method": "none"})
 	response, err := client.Post(server.URL+"/register", "application/json", strings.NewReader(string(reg)))
 	if err != nil {
@@ -85,7 +85,7 @@ func TestGeminiConsentImmediateNavigationPreservesState(t *testing.T) {
 		t.Fatal(err)
 	}
 	params := parsed.Query()
-	if parsed.Scheme != "https" || parsed.Host != "oauth-redirect.googleusercontent.com" || parsed.Path != "/r/user_bound_custom-mcp-105635764049000022585-xuhuaai_top" {
+	if parsed.Scheme != "https" || parsed.Host != "oauth-redirect.googleusercontent.com" || parsed.Path != "/r/user_bound_custom-mcp-fixture-example_org" {
 		t.Fatalf("incorrect redirect target: %s %s", parsed.Host, parsed.Path)
 	}
 	if params.Get("code") == "" || params.Get("state") != state || params.Get("iss") != Origin {

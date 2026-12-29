@@ -29,7 +29,7 @@ without hard-link support reject upload publication.
 
 ## Deployment
 
-Set REINOR_PUBLIC_ORIGIN=https://your-existing-gateway-host on the Gateway.
+Set REINOR_PUBLIC_ORIGIN=https://gateway.example.org (substitute the actual origin) on the Gateway.
 The origin must also be the Agent WSS host. Upgrade Gateway and Agent.
 The reverse proxy must route /transfer/v2/ to the same Gateway. Nginx example:
 

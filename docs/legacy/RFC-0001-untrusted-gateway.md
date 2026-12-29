@@ -1,4 +1,4 @@
-# RFC-0001：Reinor 多账号、设备接入与不可信 Gateway
+# RFC-0001：RinoMesh 多账号、设备接入与不可信 Gateway
 
 - 状态：**Draft v0.1**，供评审；未作为线上协议启用
 - 日期：2026-10-29
@@ -21,7 +21,7 @@
 | 账号所有者身份（Owner Key） | **独立于 Gateway** 的可信签名端持有 Ed25519 私钥；从机本地保存公钥 | 批准设备加入、签署命令；它才是从机实际认可的授权者 |
 | 设备身份（Device Key） | 从机安装时本地生成 Ed25519 密钥对、私钥不出设备 | 签署入网申请、确认设备公钥确实由该从机持有 |
 
-`account_id = SHA256(owner_public_key)`，`device_id = SHA256(device_public_key)`（实际编码使用固定前缀与完整摘要）。`label` 只用来显示主机名，例如 `rino-pc`，不构成身份。Gateway 的 TLS 证书只用于运输连接，不能给执行命令的权限。
+`account_id = SHA256(owner_public_key)`，`device_id = SHA256(device_public_key)`（实际编码使用固定前缀与完整摘要）。`label` 只用来显示主机名，例如 `workstation-demo`，不构成身份。Gateway 的 TLS 证书只用于运输连接，不能给执行命令的权限。
 
 **首次绑定信任时必须有独立渠道**：用户在从机本地通过扫码、配置文件导入或直接核对指纹确认 Owner 公钥。Agent 不得从 Gateway 自动下载并无条件信任它声称的“账号 Owner 公钥”。
 
@@ -117,4 +117,4 @@ MCP 工具初稿：
 - Nostr **NIP-46**：独立的远程签名器和不保存签名私钥的客户端。
 - **MCP Authorization / RFC 9728**：OAuth 资源服务器发现与客户端登录，只负责 ChatGPT 到服务端身份认证。
 
-本草案是 Reinor 自己的协议草图，尚未形成兼容 Tailscale、Nostr 或 MCP 的独立签名协议。
+本草案是 RinoMesh 自己的协议草图，尚未形成兼容 Tailscale、Nostr 或 MCP 的独立签名协议。

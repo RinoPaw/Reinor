@@ -27,12 +27,11 @@ func probeDesktop() (bool, bool, string) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	// Per-monitor DPI awareness is scoped to this thread only.
-	previous, _, _ := setThreadDPIAwarenessContext.Call(^uintptr(3))
-	if previous == 0 {
+	restore, err := enterDPI(setThreadDPIAwarenessContext)
+	if err != nil {
 		return true, false, capability.NoDesktopSession
 	}
-	defer setThreadDPIAwarenessContext.Call(previous)
+	defer restore()
 
 	if metric(smCXVirtualScreen) <= 0 || metric(smCYVirtualScreen) <= 0 {
 		return true, false, capability.NoDesktopSession

@@ -27,20 +27,20 @@ func TestExecuteCommandMCPBase64Switch(t *testing.T) {
 		"command":   "invalid!",
 		"base64":    true,
 	}
-	got := testJoinMCP(t, server.URL+"/mcp", "execute_command", args)
+	got := testJoinMCP(t, server.URL+"/mcp", "process_execute", args)
 	if got["error"] != "invalid Base64 command" {
 		t.Fatalf("invalid Base64 accepted: %#v", got)
 	}
 
 	args["command"] = base64.StdEncoding.EncodeToString([]byte("Get-Service MySQL80"))
-	got = testJoinMCP(t, server.URL+"/mcp", "execute_command", args)
+	got = testJoinMCP(t, server.URL+"/mcp", "process_execute", args)
 	if got["error"] != "device offline" {
 		t.Fatalf("valid Base64 command did not dispatch: %#v", got)
 	}
 
 	args["base64"] = false
 	args["command"] = "Get-Service MySQL80"
-	got = testJoinMCP(t, server.URL+"/mcp", "execute_command", args)
+	got = testJoinMCP(t, server.URL+"/mcp", "process_execute", args)
 	if got["error"] != "device offline" {
 		t.Fatalf("legacy plaintext command no longer dispatches: %#v", got)
 	}
@@ -58,7 +58,7 @@ func TestDynamicExecuteCommandMCPBase64Switch(t *testing.T) {
 	defer server.Close()
 
 	endpoint := server.URL + "/mcp"
-	catalog := testJoinMCP(t, endpoint, "discover", map[string]any{"operation": "command.execute"})
+	catalog := testJoinMCP(t, endpoint, "discover", map[string]any{"operation": "process.execute"})
 	ops, ok := catalog["operations"].([]any)
 	if !ok || len(ops) != 1 {
 		t.Fatalf("unexpected discovery: %#v", catalog)
@@ -70,7 +70,7 @@ func TestDynamicExecuteCommandMCPBase64Switch(t *testing.T) {
 		t.Fatalf("missing base64 switch: %#v", schema)
 	}
 	args := map[string]any{"device_id": "test-offline", "command": "invalid!", "base64": true}
-	call := map[string]any{"operation": "command.execute", "revision": def["revision"], "arguments": args}
+	call := map[string]any{"operation": "process.execute", "revision": def["revision"], "arguments": args}
 	if got := testJoinMCP(t, endpoint, "invoke", call); got["error"] != "invalid Base64 command" {
 		t.Fatalf("invalid base64 accepted: %#v", got)
 	}

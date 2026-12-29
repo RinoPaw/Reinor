@@ -1,21 +1,29 @@
 # GitHub Releases and branch policy
 
-Reinor uses **main** as the only long-lived development branch. The archived Windows 7 preview remains available through historic Git tags and GitHub Releases; those binaries are not supported by the current Go 1.25-based Windows 10/11 build.
+Reinor uses **main** as the only long-lived development branch. The Windows 7 x86 package builds from the same tag with Go 1.20.14 and `-modfile=go.win7.mod`. Keep the protocol and scheduler shared. CI runs the 32-bit executable against the Gateway on a current Windows runner. Native Windows 7 remains a separate manual test. The legacy toolchain no longer receives security fixes.
+
+## Single-owner upgrade policy
+
+Reinor is a personal tool with no backward compatibility commitment. Follow the
+[development rules](../AGENTS.md). Replace superseded protocols, configuration keys
+and tool names in the same change. Ship affected components together. Document
+the required upgrade, one-time data migration if needed, and verification steps.
+Keep current platform targets, including Windows 7 x86, on the same protocol.
 
 ## Release contract
 
 - Source of truth: GitHub repository `RinoPaw/Reinor`, branch `main`.
 - CI: every push and pull request runs Go tests, vet, and cross-compilation.
 - Releases: a maintainer **explicitly pushes a version tag** `vMAJOR.MINOR.PATCH` pointing to a commit already in `main`. The release workflow refuses a tag whose commit is not contained in `main`.
-- GitHub Actions compiles Agent binaries for Windows amd64, Linux amd64 and Linux arm64, plus the Linux amd64 Gateway. It packages the Win11 one-time support launcher and generates `SHA256SUMS`.
+- GitHub Actions builds Windows x64 and Win7 x86, Linux, macOS and Android Agents, the Linux Gateway and `SHA256SUMS`.
 - The release uploads these binaries and a checksum manifest to the public GitHub Releases page. No files are copied from a developer workstation. No production Gateway, Agent, client, registry, token or credential is updated by publishing a release.
 - Downloads should use **versioned** release assets, never build artifacts from an arbitrary local machine. The checksum file detects corruption but cannot substitute for publisher identity or a signature; code signing / provenance attestation are future improvements.
 
 ## One-time Windows support
 
-The recipient downloads `reinor-agent-windows-amd64.zip` from the selected GitHub Release and extracts it. They double-click `Start-Temporary-Support.cmd`, verify what remote command access means, and give the operator the `join_...` Request ID. The randomly generated `temp-support-...` device ID avoids reusing another recipient's active session. The operator approves the corresponding request and revokes it afterward. Running it does not require local administrator privileges.
+The recipient downloads `reinor-windows-amd64.exe` from the selected GitHub Release and follows [temporary support](temporary-support.md). When packaging the optional launcher, place the verified binary beside `Start-Temporary-Support.cmd` as `reinor-agent.exe`. Recipients supply the trusted gateway, verify what remote command access means, and give the operator the `join_...` Request ID. The randomly generated `temp-support-...` device ID avoids reusing another recipient's active session. The operator approves the corresponding request and revokes it afterward. Running it does not require local administrator privileges.
 
-Permanent enrollment continues to use `reinor-agent.exe join -device DEVICE_ID` and writes a persistent credential with the user's explicit authorization. Temporary enrollment uses `-temporary` and stores no credential.
+Permanent enrollment continues to use `reinor-agent.exe join -gateway https://gateway.example.org -device DEVICE_ID` and writes a persistent credential with the user's explicit authorization. Temporary enrollment uses `-temporary` and stores no credential.
 
 ## Version creation
 

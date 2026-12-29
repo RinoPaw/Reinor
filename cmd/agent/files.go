@@ -141,7 +141,7 @@ func (s *fileTransfers) start(f, reply wire.Envelope) (wire.Envelope, error) {
 	}
 	s.uploads[f.TransferID] = &uploadState{
 		file: file, temp: file.Name(), path: path, size: f.Size,
-		sha256: f.SHA256, hash: sha256.New(),
+		sha256: f.SHA256, hash: sha256.New(), updatedAt: time.Now(),
 	}
 	reply.Path = path
 	reply.Size = f.Size
@@ -165,7 +165,7 @@ func (s *fileTransfers) write(f, reply wire.Envelope) (wire.Envelope, error) {
 		return reply, errors.New("file chunk exceeds 128 KiB")
 	}
 	length := uint64(len(f.Data))
-	if f.Offset > u.written || length > u.size-min(f.Offset, u.size) {
+	if f.Offset > u.written || f.Offset > u.size || length > u.size-f.Offset {
 		return reply, errors.New("invalid chunk offset or length")
 	}
 	if f.Offset < u.written {
@@ -191,6 +191,7 @@ func (s *fileTransfers) write(f, reply wire.Envelope) (wire.Envelope, error) {
 		}
 		u.written += length
 	}
+	u.updatedAt = time.Now()
 	reply.Offset = u.written
 	reply.Size = u.size
 	return reply, nil
@@ -218,9 +219,9 @@ func (s *fileTransfers) finish(f, reply wire.Envelope) (wire.Envelope, error) {
 		s.discard(f.TransferID)
 		return reply, err
 	}
-	// Create the final name only after full verification. Hard-link creation is
+	// Create the final name only after full verification. Publication is
 	// atomic and rejects an existing target, including in a concurrent race.
-	if err := os.Link(u.temp, u.path); err != nil {
+	if err := publishNoReplace(u.temp, u.path); err != nil {
 		s.discard(f.TransferID)
 		return reply, fmt.Errorf("atomic no-overwrite commit failed: %w", err)
 	}

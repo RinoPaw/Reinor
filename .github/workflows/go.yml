@@ -14,8 +14,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Check portable deployment defaults
+        run: bash tests/deployment-defaults.sh
       - name: Test
         run: go test ./...
+      - name: Exercise an isolated signed Agent and Gateway rollout
+        run: go test -tags integration -count=1 -timeout 180s ./tests -run TestLoopbackRollout
       - name: Vet
         run: go vet ./...
       - name: Build Gateway (Linux)
@@ -28,6 +32,57 @@ jobs:
         run: |
           bash -n deploy/update-gateway.sh
           bash tests/update-gateway.sh
+
+  scoped-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.55.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/browser_e2e.py
+
+  supervised-windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go test -v ./internal/upgrade ./internal/ui -run 'TestWindowPolicyAndEmbeddedBridge|TestDetachedActivation|TestFailedCandidate|TestSignedHTTPSStage'
+      - run: go build ./cmd/agent ./cmd/supervisor
+
+  win7-386:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.20.14'
+          cache-dependency-path: go.win7.sum
+      - name: Run x86 Agent tests and build the Windows 7 executable
+        env:
+          GOARCH: '386'
+          CGO_ENABLED: '0'
+        shell: pwsh
+        run: |
+          go test -mod=readonly '-modfile=go.win7.mod' ./cmd/agent ./internal/dispatch ./internal/desktop ./internal/capability ./internal/wire
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build -mod=readonly '-modfile=go.win7.mod' -trimpath -ldflags='-s -w' -o reinor-win7-386.exe ./cmd/agent
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./reinor-win7-386.exe -help
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Exercise the x86 executable against the current Gateway
+        shell: pwsh
+        run: |
+          $env:REINOR_TEST_WIN7_EXE = (Resolve-Path ./reinor-win7-386.exe).Path
+          go test -count=1 -run '^TestWin7AgentRoundTrip$' -v ./cmd/gateway
 
   validate-windows-update:
     runs-on: windows-latest
@@ -46,11 +101,32 @@ jobs:
           go-version-file: go.mod
       - uses: android-actions/setup-android@v3
         with:
-          packages: ndk;28.2.13676358
+          packages: 'ndk;28.2.13676358 platforms;android-36 build-tools;36.0.0'
           accept-android-sdk-licenses: true
       - name: Build Android ARM64
         run: |
+          python3 android/build.py
           CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" go build -trimpath -ldflags='-s -w' -o /tmp/reinor-android-arm64 ./cmd/agent
+
+      - name: Verify observe and act on a disposable emulator
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        timeout-minutes: 10
+        run: bash tests/android/emulator.sh
+
+      - name: Check Android boot supervisor syntax
+        run: sh -n deploy/android-apatch/reinor-boot/service.sh
+      - name: Record Android artifact digest
+        run: |
+          cd /tmp
+          sha256sum reinor-android-arm64 > SHA256SUMS-android
+      - name: Upload Android acceptance artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reinor-android-arm64-${{ github.sha }}
+          path: |
+            /tmp/reinor-android-arm64
+            /tmp/SHA256SUMS-android
+          retention-days: 3
 
   manual-build:
     if: github.event_name == 'workflow_dispatch'
@@ -66,10 +142,10 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          GOOS=windows GOARCH=amd64 go build -trimpath -o dist/reinor-agent-join.exe ./cmd/agent
+          GOOS=windows GOARCH=amd64 go build -trimpath -o dist/reinor-agent.exe ./cmd/agent
           GOOS=linux GOARCH=amd64 go build -trimpath -o dist/reinor-gateway ./cmd/gateway
           cd dist
-          sha256sum reinor-agent-join.exe reinor-gateway > SHA256SUMS
+          sha256sum reinor-agent.exe reinor-gateway > SHA256SUMS
       - name: Upload staged artifacts
         uses: actions/upload-artifact@v4
         with:

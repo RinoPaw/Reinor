@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-
+	"regexp"
 	"sort"
 	"strings"
 
@@ -21,16 +21,38 @@ const (
 )
 
 type Definition struct {
-	Name        string             `json:"name"`
-	Revision    string             `json:"revision"`
-	Description string             `json:"description"`
-	Effect      Effect             `json:"effect"`
-	Requires    []string           `json:"requires,omitempty"`
-	InputSchema *jsonschema.Schema `json:"input_schema,omitempty"`
-	Available   *bool              `json:"available,omitempty"`
-	Reason      string             `json:"reason,omitempty"`
+	// Device-specific diagnostics are added to a copy only, outside the operation revision.
+	Details      any                `json:"details,omitempty"`
+	Name         string             `json:"name"`
+	Revision     string             `json:"revision"`
+	Description  string             `json:"description"`
+	Effect       Effect             `json:"effect"`
+	Requires     []string           `json:"requires,omitempty"`
+	InputSchema  *jsonschema.Schema `json:"input_schema,omitempty"`
+	OutputSchema *jsonschema.Schema `json:"output_schema,omitempty"`
+	Errors       map[string]string  `json:"errors,omitempty"`
+	Provider     Provider           `json:"provider,omitempty"`
+	Output       string             `json:"output"`
+	Execution    *Policy            `json:"execution,omitempty"`
+	Reason       string             `json:"reason,omitempty"`
 }
+type Provider string
+
+const (
+	Ready       Provider = "ready"
+	Unavailable Provider = "unavailable"
+	Unsupported Provider = "unsupported"
+	Unverified  Provider = "unknown"
+)
+
+var leaf = regexp.MustCompile("^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$")
+
 type Spec struct {
+	Output    Response
+	Execution Policy
+	// Restrict the shared typed request to fields relevant to one leaf.
+	Fields   string
+	Required string
 	Name     string
 	Effect   Effect
 	Requires []string
@@ -39,10 +61,16 @@ type Spec struct {
 }
 type entry struct {
 	definition Definition
+	nativeName string
 	call       mcp.ToolHandler
 }
-type Availability func(spec Definition, device string) (bool, string)
+
+// One immutable observation per discover, even if the device reconnects
+// halfway through projecting the registry.
+type Resolve func(*Definition) (Provider, string)
+type Availability func(device string) Resolve
 type Registry struct {
+	ledger       *journal
 	entries      map[string]entry
 	native       bool
 	availability Availability
@@ -52,7 +80,7 @@ func New(native bool, availability Availability) *Registry {
 	return &Registry{entries: map[string]entry{}, native: native, availability: availability}
 }
 func Register[T any](r *Registry, server *mcp.Server, spec Spec, tool *mcp.Tool, handler mcp.ToolHandlerFor[T, any]) {
-	if spec.Name == "" || !strings.Contains(spec.Name, ".") || (spec.Effect != Read && spec.Effect != Action) || spec.Version == "" {
+	if !leaf.MatchString(spec.Name) || (spec.Effect != Read && spec.Effect != Action) || spec.Version == "" {
 		panic("invalid operation definition")
 	}
 	if _, ok := r.entries[spec.Name]; ok {
@@ -62,12 +90,41 @@ func Register[T any](r *Registry, server *mcp.Server, spec Spec, tool *mcp.Tool,
 	if err != nil {
 		panic(err)
 	}
+	if spec.Fields != "" {
+		props := map[string]*jsonschema.Schema{}
+		for _, field := range strings.Fields(spec.Fields) {
+			if schema.Properties[field] == nil {
+				panic("unknown argument " + field + " in " + spec.Name)
+			}
+			props[field] = schema.Properties[field]
+		}
+		schema.Properties = props
+		schema.Required = strings.Fields(spec.Required)
+		for _, field := range schema.Required {
+			if props[field] == nil {
+				panic("missing required field " + field)
+			}
+		}
+	}
+	if spec.Execution.Dedup == GatewayKey {
+		if spec.Effect != Action || schema.Properties["request_id"] != nil {
+			panic("invalid request_id binding")
+		}
+		schema.Properties["request_id"] = &jsonschema.Schema{Type: "string", Pattern: validKey.String(), Description: "Optional fresh random ID (16..80 URL-safe characters). Reuse with identical arguments for the receipt only. Query execution.inspect within 24 hours."}
+	}
+	if spec.Output.Kind == "" || spec.Output.Schema == nil {
+		panic("missing output contract: " + spec.Name)
+	}
 	schema.AdditionalProperties = &jsonschema.Schema{Not: &jsonschema.Schema{}}
 	resolved, err := schema.Resolve(nil)
 	if err != nil {
 		panic(err)
 	}
-	d := Definition{Name: spec.Name, Description: tool.Description, Effect: spec.Effect, Requires: spec.Requires, InputSchema: schema}
+	validatedOutput, err := spec.Output.Schema.Resolve(nil)
+	if err != nil {
+		panic(err)
+	}
+	d := Definition{Output: spec.Output.Kind, OutputSchema: spec.Output.Schema, Errors: errorCatalog(spec), Execution: &spec.Execution, Name: spec.Name, Description: tool.Description, Effect: spec.Effect, Requires: spec.Requires, InputSchema: schema}
 	b, err := json.Marshal(struct {
 		Definition
 		Version string
@@ -77,33 +134,31 @@ func Register[T any](r *Registry, server *mcp.Server, spec Spec, tool *mcp.Tool,
 	}
 	hash := sha256.Sum256(b)
 	d.Revision = hex.EncodeToString(hash[:])
-	r.entries[d.Name] = entry{definition: d, call: func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	r.entries[d.Name] = entry{definition: d, nativeName: tool.Name, call: func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		raw := req.Params.Arguments
 		var obj map[string]any
 		if len(raw) == 0 {
 			raw = []byte("{}")
 		}
 		if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
-			return failure("INVALID_ARGUMENTS", "arguments must be an object"), nil
+			return rejected(d.Name, "INVALID_ARGUMENTS", "arguments must be an object"), nil
 		}
 		if err := resolved.Validate(obj); err != nil {
-			return failure("INVALID_ARGUMENTS", err.Error()), nil
+			return rejected(d.Name, "INVALID_ARGUMENTS", err.Error()), nil
 		}
 		var args T
 		if err := json.Unmarshal(raw, &args); err != nil {
-			return failure("INVALID_ARGUMENTS", err.Error()), nil
+			return rejected(d.Name, "INVALID_ARGUMENTS", err.Error()), nil
 		}
-		result, output, err := handler(ctx, req, args)
-		if err != nil {
-			return nil, err
-		}
-		if result == nil {
-			result = &mcp.CallToolResult{}
-		}
-		if output != nil {
-			result.StructuredContent = output
-		}
-		return result, nil
+		// Fingerprint what the typed handler receives. Keep the request key
+		// separate so equivalent representations produce the same fingerprint.
+		return r.execute(ctx, d, obj["request_id"], args, func(c context.Context) (*mcp.CallToolResult, any, error) {
+			res, v, err := handler(c, req, args)
+			if err == nil && (res == nil || !res.IsError) && !validPayload(res, validatedOutput) {
+				return Report(failure("OUTPUT_MISMATCH", "unexpected response shape; check target before continuing"), Unknown, "output_mismatch", ""), nil, nil
+			}
+			return res, v, err
+		})
 	}}
 	if r.native {
 		t := *tool
@@ -126,12 +181,17 @@ func success(value any) *mcp.CallToolResult {
 }
 
 type DiscoverArgs struct {
-	Namespace string `json:"namespace,omitempty"`
-	Operation string `json:"operation,omitempty"`
-	DeviceID  string `json:"device_id,omitempty"`
+	IfRevision string `json:"if_revision,omitempty"`
+	Namespace  string `json:"namespace,omitempty"`
+	Operation  string `json:"operation,omitempty"`
+	DeviceID   string `json:"device_id,omitempty"`
 }
 
 func (r *Registry) Discover(args DiscoverArgs) []Definition {
+	var resolve Resolve
+	if args.DeviceID != "" && r.availability != nil {
+		resolve = r.availability(args.DeviceID)
+	}
 	out := make([]Definition, 0, len(r.entries))
 	for name, e := range r.entries {
 		if args.Namespace != "" && !strings.HasPrefix(name, args.Namespace+".") {
@@ -142,16 +202,34 @@ func (r *Registry) Discover(args DiscoverArgs) []Definition {
 		}
 		d := e.definition
 
-		if args.Namespace == "" && args.Operation == "" {
+		compact := args.Namespace == "" && args.Operation == ""
+		if compact {
 			d.InputSchema = nil
+			d.OutputSchema = nil
+			d.Errors = nil
+			d.Execution = nil
 		}
-		if args.DeviceID != "" && len(d.Requires) > 0 && r.availability != nil {
-			available, reason := r.availability(d, args.DeviceID)
-			d.Available = &available
+		if resolve != nil && len(d.Requires) > 0 {
+			provider, reason := resolve(&d)
+			d.Provider = provider
 			d.Reason = reason
+		}
+		if compact {
+			d.Details = nil
 		}
 		out = append(out, d)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Providers is the device projection of the same registered leaves.
+func (r *Registry) Providers(device string) map[string]Provider {
+	out := map[string]Provider{}
+	for _, d := range r.Discover(DiscoverArgs{DeviceID: device}) {
+		if d.Provider != "" {
+			out[d.Name] = d.Provider
+		}
+	}
 	return out
 }

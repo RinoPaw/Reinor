@@ -25,7 +25,7 @@ func joinTemporary(ws, device string, duration time.Duration) error {
 	ctx := context.Background()
 	header := http.Header{"Authorization": []string{"Bearer join-request"}}
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	c, _, err := websocket.Dial(dialCtx, ws, &websocket.DialOptions{HTTPHeader: header})
+	c, _, err := websocket.Dial(dialCtx, ws, &websocket.DialOptions{HTTPHeader: header, HTTPClient: gatewayHTTPClient})
 	cancel()
 	if err != nil {
 		return err

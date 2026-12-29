@@ -15,7 +15,7 @@ import (
 
 func TestGenericMCPRedirectURIs(t *testing.T) {
  valid:=[]string{
-  "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-105635764049000022585-xuhuaai_top",
+  "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-fixture-example_org",
   "https://chatgpt.com/connector_platform_oauth_redirect",
   "https://another-mcp-client.example/oauth/callback?tenant=abc",
   "https://localhost:8443/callback",
@@ -37,13 +37,13 @@ func TestGenericMCPRedirectURIs(t *testing.T) {
 }
 
 func TestGeminiDynamicRegistrationAndExactRedirect(t *testing.T){
- s,err:=New(strings.Repeat("x",64),filepath.Join(t.TempDir(),"oauth-clients.json"))
+ s,err:=newTestPrimary(strings.Repeat("x",64),filepath.Join(t.TempDir(),"oauth-clients.json"))
  if err!=nil{t.Fatal(err)}
  mux:=http.NewServeMux();s.InstallRoutes(mux)
  ts:=httptest.NewServer(mux);defer ts.Close()
  client:=ts.Client()
  client.CheckRedirect=func(_ *http.Request,_ []*http.Request) error {return http.ErrUseLastResponse}
- redirect:="https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-105635764049000022585-xuhuaai_top"
+ redirect:="https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-fixture-example_org"
  registration:=map[string]any{"redirect_uris":[]string{redirect},"client_name":"Gemini <script>alert(1)</script>","token_endpoint_auth_method":"none"}
  encoded,err:=json.Marshal(registration);if err!=nil{t.Fatal(err)}
  res,err:=client.Post(ts.URL+"/register","application/json",strings.NewReader(string(encoded)));if err!=nil{t.Fatal(err)}

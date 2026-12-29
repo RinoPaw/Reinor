@@ -7,10 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"math/rand/v2"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -30,7 +31,7 @@ type joinCredential struct {
 
 func joinURL(raw string) (string, string, error) {
 	u, err := url.Parse(raw)
-	if err != nil || u == nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+	if err != nil || u == nil || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") || (u.Path != "" && u.Path != "/") {
 		return "", "", errors.New("invalid Gateway URL")
 	}
 	if u.Scheme == "https" {
@@ -41,25 +42,31 @@ func joinURL(raw string) (string, string, error) {
 	}
 	return "", "", errors.New("Gateway must use HTTPS except when testing on localhost")
 }
+
+const enrollmentDir = "Reinor"
+
+func enrollmentBase() (string, error) {
+	if base := os.Getenv("LOCALAPPDATA"); base != "" {
+		return base, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config"), nil
+}
+
 func joinFile(device string) (string, error) {
 	if !validLocalDeviceID(device) {
 		return "", errors.New("invalid device name")
 	}
-	base := os.Getenv("LOCALAPPDATA")
-	if base == "" {
-		var err error
-		base, err = os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		base = filepath.Join(base, ".config")
+	base, err := enrollmentBase()
+	if err != nil {
+		return "", err
 	}
-	dir := "Reinor"
-	if runtime.GOOS == "windows" {
-		dir = "Reinor"
-	}
-	return filepath.Join(base, dir, "joined-"+device+".json"), nil
+	return filepath.Join(base, enrollmentDir, "joined-"+device+".json"), nil
 }
+
 func validLocalDeviceID(value string) bool {
 	if len(value) == 0 || len(value) > 64 {
 		return false
@@ -102,11 +109,33 @@ func saveJoinCredential(path string, saved joinCredential) error {
 var errJoinRejected = errors.New("device join rejected")
 var errJoinResumeInvalid = errors.New("saved pending join is no longer valid")
 
+// Only a matching, local enrollment can supply an omitted endpoint. The
+// normal credential check still verifies device and gateway before any dial.
+func resolveJoin(raw, path string) (string, string, error) {
+	if raw == "" && path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", "", err
+		}
+		if err == nil {
+			var saved joinCredential
+			if json.Unmarshal(data, &saved) != nil {
+				return "", "", errors.New("invalid enrollment file")
+			}
+			raw = saved.Gateway
+		}
+	}
+	if raw == "" {
+		return "", "", errors.New("set -gateway or REINOR_GATEWAY for first enrollment")
+	}
+	return joinURL(raw)
+}
+
 func joinMain(args []string) error {
-	hostname, _ := os.Hostname()
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
-	gateway := fs.String("gateway", "https://xuhuaai.top", "Gateway URL")
-	device := fs.String("device", hostname, "Device ID")
+	gateway := fs.String("gateway", "", "Gateway URL (or set REINOR_GATEWAY)")
+	device := fs.String("device", "", "Device ID (or set REINOR_DEVICE)")
+	enrollOnly := fs.Bool("enroll-only", false, "save approved enrollment and exit without starting a session")
 	temporary := fs.Bool("temporary", false, "one-time support session: no credential file and no automatic reconnect")
 	tempDuration := fs.Duration("temporary-duration", time.Hour, "consented positive session duration (default 1h), e.g. 30m, 3h30m, 48h; only with -temporary")
 	if err := fs.Parse(args); err != nil {
@@ -115,11 +144,24 @@ func joinMain(args []string) error {
 	if fs.NArg() > 0 {
 		return errors.New("unexpected positional arguments")
 	}
-	endpoint, ws, err := joinURL(*gateway)
-	if err != nil {
-		return err
+	if *device == "" {
+		*device = os.Getenv("REINOR_DEVICE")
+	}
+	if !validLocalDeviceID(*device) {
+		return errors.New("set -device or REINOR_DEVICE to a valid device ID")
+	}
+	if *gateway == "" {
+		*gateway = os.Getenv("REINOR_GATEWAY")
 	}
 	if *temporary {
+		_, ws, err := resolveJoin(*gateway, "")
+		if err != nil {
+			return err
+		}
+		bindGateway(ws)
+		if *enrollOnly {
+			return errors.New("-enroll-only cannot be used with -temporary")
+		}
 		return joinTemporary(ws, *device, *tempDuration)
 	}
 	if *tempDuration != time.Hour {
@@ -129,6 +171,16 @@ func joinMain(args []string) error {
 	if err != nil {
 		return err
 	}
+	lock, err := acquireEnrollmentLock(path)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	endpoint, ws, err := resolveJoin(*gateway, path)
+	if err != nil {
+		return err
+	}
+	bindGateway(ws)
 	stored, exists, err := readJoinCredential(path, endpoint, *device)
 	if err != nil {
 		return err
@@ -150,7 +202,7 @@ func joinMain(args []string) error {
 				}
 			}
 			log.Printf("join connection lost: %v; retrying", err)
-			time.Sleep(backoff + time.Duration(rand.Int64N(int64(backoff/2+1))))
+			time.Sleep(backoff + time.Duration(rand.Int63n(int64(backoff/2+1))))
 			if backoff < 30*time.Second {
 				backoff *= 2
 				if backoff > 30*time.Second {
@@ -163,23 +215,14 @@ func joinMain(args []string) error {
 			return fmt.Errorf("approved ticket was not saved: %w", err)
 		}
 	}
-	fmt.Printf("Connected enrollment for %s; Gateway %s\n", *device, endpoint)
-	backoff := time.Second
-	for {
-		since := time.Now()
-		err := session(context.Background(), ws, *device, stored.Ticket)
-		if time.Since(since) > time.Minute {
-			backoff = time.Second
-		}
-		log.Printf("Gateway disconnected: %v", err)
-		time.Sleep(backoff + time.Duration(rand.Int64N(int64(backoff/2+1))))
-		if backoff < 30*time.Second {
-			backoff *= 2
-			if backoff > 30*time.Second {
-				backoff = 30 * time.Second
-			}
-		}
+	if *enrollOnly {
+		fmt.Printf("Enrollment ready for %s\n", *device)
+		return nil
 	}
+	fmt.Printf("Connected enrollment for %s; Gateway %s\n", *device, endpoint)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return reconnectEnrolled(ctx, ws, stored, session)
 }
 func requestTicketViaWS(address, endpoint, device, path string) error {
 	saved, exists, err := readJoinCredential(path, endpoint, device)
@@ -189,7 +232,7 @@ func requestTicketViaWS(address, endpoint, device, path string) error {
 	header := http.Header{"Authorization": []string{"Bearer join-request"}}
 	ctx := context.Background()
 	dialCtx, stop := context.WithTimeout(ctx, 15*time.Second)
-	conn, _, err := websocket.Dial(dialCtx, address, &websocket.DialOptions{HTTPHeader: header})
+	conn, _, err := websocket.Dial(dialCtx, address, &websocket.DialOptions{HTTPHeader: header, HTTPClient: gatewayHTTPClient})
 	stop()
 	if err != nil {
 		return err

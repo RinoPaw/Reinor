@@ -72,3 +72,43 @@ func TestResumableJoinSurvivesWebSocketDisconnect(t *testing.T) {
 		t.Fatal("incorrect number of connections")
 	}
 }
+
+func TestPrivateJoinConfiguration(t *testing.T) {
+	t.Setenv("REINOR_GATEWAY", "")
+	t.Setenv("REINOR_DEVICE", "")
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	if err := joinMain([]string{"-enroll-only"}); err == nil || !strings.Contains(err.Error(), "-device") {
+		t.Fatalf("unexpected implicit identity: %v", err)
+	}
+	if err := joinMain([]string{"-temporary", "-device", "temp-demo"}); err == nil || !strings.Contains(err.Error(), "-gateway") {
+		t.Fatalf("unexpected temporary default: %v", err)
+	}
+	file, err := joinFile("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := resolveJoin("", file); err == nil {
+		t.Fatal("accepted missing gateway")
+	}
+	const origin = "https://operator.example.org"
+	saved := joinCredential{Gateway: origin, DeviceID: "demo", Ticket: "join_secret_fixture"}
+	if err := saveJoinCredential(file, saved); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REINOR_DEVICE", "demo")
+	if err := joinMain([]string{"-enroll-only"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REINOR_GATEWAY", "https://different.example.org")
+	if err := joinMain([]string{"-enroll-only"}); err == nil {
+		t.Fatal("changed enrollment target")
+	}
+	if err := joinMain([]string{"-gateway", origin, "-enroll-only"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"https://user@host.example.org", "https://host.example.org?", "https://host.example.org#", "http://host.example.org"} {
+		if _, _, err := joinURL(bad); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}

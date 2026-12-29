@@ -21,7 +21,7 @@ func sendFileV2(ctx context.Context, gateway string, f wire.Envelope) error {
 	return sendFileV2WithClient(ctx, gateway, f, fileV2HTTPClient())
 }
 func fileV2HTTPClient() *http.Client {
-	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("file transfer redirects forbidden") }}
+	return &http.Client{Transport: gatewayHTTPClient.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("file transfer redirects forbidden") }}
 }
 func sendFileV2WithClient(ctx context.Context, gateway string, f wire.Envelope, client *http.Client) error {
 	u, err := url.Parse(gateway)
