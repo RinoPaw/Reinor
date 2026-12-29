@@ -19,6 +19,21 @@ exist, stop and reconcile the two installations without overwriting either.
 | Agent enrollment directory | `RinoMesh` | `Reinor` |
 | Signer home | `rinomesh/signer` | `reinor/signer` |
 
+Check an existing systemd unit before updating its executable. Run the following
+read-only check with the installed unit name, then repeat after reloading
+the edited unit. It prints variable names only and makes no changes.
+
+```sh
+python3 tools/migration/check_gateway.py rinomesh-gateway.service
+```
+
+Exit 1 identifies names to change. Exit 2 means verification is incomplete,
+including when an `EnvironmentFile` supplies additional assignments. Exit 0
+covers inline names only. Check for overrides and verify file access separately.
+Keep the values of `AGENT_TOKEN_FILE`, `CONTROL_TOKEN_FILE`, `JOIN_DB` and
+`LISTEN_ADDR` unchanged when moving them from `RINOMESH_` to `REINOR_`.
+The listener is optional, but dropping a configured address may break ingress.
+
 1. Set `REINOR_JOIN_DB` explicitly. Keep the existing registry and its adjacent
    state together, including OAuth clients, inventory, tasks, events, execution
    journal and transfers. If the previous installation relied on the temporary

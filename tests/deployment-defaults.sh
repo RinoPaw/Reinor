@@ -25,4 +25,5 @@ if git ls-files --error-unmatch deploy/android-apatch/reinor-boot/agent.conf >/d
   bad=1
 fi
 if [ "$bad" -ne 0 ]; then exit "$bad"; fi
+python3 -B -m unittest discover -s tools/migration
 bash tests/android/boot.sh
