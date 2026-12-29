@@ -11,16 +11,16 @@ while (($#)); do
   esac
 done
 [[ "$sha" =~ ^[A-Fa-f0-9]{64}$ ]] || usage
-root=/opt/rinomesh-control
+root=/opt/reinor-control
 # A disposable test root is permitted only for --dry-run validation.
 if ((dry)) && [[ -n "${REINOR_UPDATER_TEST_ROOT:-}" ]]; then root="$REINOR_UPDATER_TEST_ROOT"; fi
-target="$root/bin/rinomesh-gateway"
-stage="$root/updates/rinomesh-gateway"
-tmp="$root/bin/.rinomesh-gateway.pending"
-backup="$root/bin/rinomesh-gateway.backup-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+target="$root/bin/reinor-gateway"
+stage="$root/updates/reinor-gateway"
+tmp="$root/bin/.reinor-gateway.pending"
+backup="$root/bin/reinor-gateway.backup-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 failed="$root/updates/failed-gateway-$$"
 lock="$root/updates/update.lock"
-service=rinomesh-gateway.service
+service=reinor-gateway.service
 [[ -f "$target" && -f "$stage" && -d "$root/updates" ]] || { echo 'Missing stage/target' >&2; exit 1; }
 [[ ! -L "$target" && ! -L "$stage" && ! -L "$root/updates" && ! -L "$root/bin" ]] || { echo 'Symlink path refused' >&2; exit 1; }
 verify() { local x; x="$(sha256sum "$1" | cut -d' ' -f1)"; [[ "${x,,}" == "${sha,,}" ]]; }

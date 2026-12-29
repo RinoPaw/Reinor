@@ -5,15 +5,15 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=rinomesh-mcp
-Group=rinomesh-mcp
+User=reinor-mcp
+Group=reinor-mcp
 StateDirectory=reinor
 StateDirectoryMode=0700
 WorkingDirectory=/var/lib/reinor
 EnvironmentFile=/etc/reinor/gateway.env
-Environment=REINOR_AGENT_TOKEN_FILE=/etc/rinomesh/agent.token
-Environment=REINOR_CONTROL_TOKEN_FILE=/etc/rinomesh/control.token
-ExecStart=/opt/rinomesh-control/bin/rinomesh-gateway
+Environment=REINOR_AGENT_TOKEN_FILE=/etc/reinor/agent.token
+Environment=REINOR_CONTROL_TOKEN_FILE=/etc/reinor/control.token
+ExecStart=/opt/reinor-control/bin/reinor-gateway
 Restart=on-failure
 RestartSec=4s
 NoNewPrivileges=true

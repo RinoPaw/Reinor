@@ -1,6 +1,9 @@
-# Manual, verified updates (phase 1)
+# Manual, verified updates
 
-This phase deliberately **does not auto-download or auto-install releases**. The operator chooses an artifact and its independently verified SHA-256. Both deployed roles are updated separately; no enrollment, OAuth or mesh configuration files are modified.
+Use these procedures for standalone installations. For a managed installation,
+follow the [signed rollout instructions](managed-devices.md). Keep enrollment,
+OAuth and supervisor state in place. Review the [deployment migration](rename-compatibility.md)
+before switching service names or directories.
 
 ## Windows Agent
 
@@ -15,7 +18,7 @@ The examples use the synthetic device ID `workstation-demo`. Substitute your app
    & "$env:LOCALAPPDATA\Reinor\updates\update-agent.ps1" -Sha256 $expected -Device 'workstation-demo' -DryRun
    ```
 
-4. Use the existing **authenticated MCP `process_execute` tool** with `device_id=workstation-demo` to launch the updater *detached*. In the command below, replace the digest literal with the expected hash:
+4. Use the existing authenticated `process.execute` operation with `device_id=workstation-demo` to launch the updater *detached*. In the command below, replace the digest literal with the expected hash:
 
    ```powershell
    $hash = '<the verified 64-character SHA256>'
@@ -36,7 +39,7 @@ Keep an independent recovery channel available during the upgrade.
 
 ## Linux Gateway
 
-The Gateway runs as `rinomesh-gateway.service` with binary `/opt/rinomesh-control/bin/rinomesh-gateway`. For a reviewed Linux build, stage `/opt/rinomesh-control/updates/rinomesh-gateway` and record its verified SHA-256. Run as an authorized administrator:
+The Gateway runs as `reinor-gateway.service` with binary `/opt/reinor-control/bin/reinor-gateway`. For a reviewed Linux build, stage `/opt/reinor-control/updates/reinor-gateway` and record its verified SHA-256. Run as an authorized administrator:
 
 ```bash
 sudo bash deploy/update-gateway.sh --sha256 '64_CHARACTER_SHA256' --dry-run
@@ -46,14 +49,6 @@ sudo bash deploy/update-gateway.sh --sha256 '64_CHARACTER_SHA256'
 The script holds an exclusive update lock, verifies the staged file twice, retains a dated binary backup, restarts the existing systemd service and checks the local `/healthz` endpoint. If service startup or health validation fails, it attempts to restore the previous binary and restart it. It leaves all service environment files, credentials and state unchanged.
 
 **Gateway health checks are local service checks**, so reconfirm `workstation-demo` online through MCP before declaring the entire control plane healthy. Both update scripts keep logs and dated binaries for forensic review. No live deployment is performed merely by merging this branch.
-
-## Known limitations / follow-up
-
-- Establish signed, immutable release manifests and provenance verification before enabling unattended downloads.
-- Add an authenticated, dedicated `update_agent` MCP tool with an explicit approval policy once staging and rollback are proven against a disposable device.
-- Add a stronger Agent health acknowledgement to the protocol (matching the new version/build) instead of relying on the reconnection log.
-- Exercise success and rollback in disposable VMs before enabling unattended updates on the one live remote-management machine.
-- Support a bounded, protected cleanup policy for older binary backups and detect stale locks after interruption.
 
 See [operator notes](remote-operations.md) for recovery planning.
 

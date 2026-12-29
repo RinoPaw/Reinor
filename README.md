@@ -40,7 +40,7 @@ Reinor is a standalone **Model Context Protocol (MCP)** application for managing
 Reinor has no built-in public server or device alias. All examples below
 use reserved example domains. Supply your own values outside this repo.
 
-- Gateway: set `REINOR_PUBLIC_ORIGIN` to your canonical HTTPS origin
+- Gateway: set `REINOR_JOIN_DB` to the private registry path (keep the current path on upgrade). Set `REINOR_PUBLIC_ORIGIN` to your canonical HTTPS origin
   (DNS name only, no path or trailing slash). This also enables file v2.
   For MCP without file transfers set only `REINOR_MCP_ORIGIN`. If both
   are set, the latter selects the primary OAuth issuer. Request headers
@@ -87,11 +87,11 @@ Release assets are built by [GitHub Actions](.github/workflows/release.yml) from
 
 ## One-time support for a friend's computer
 
-The Agent supports `join -gateway https://gateway.example.org -temporary -device temp-demo`. Temporary requests require explicit approval, have a 10-minute pending window and a 1-hour approved lifetime by default; the friend can explicitly request any positive duration (e.g. `-temporary-duration 3h30m`). The ticket is consumed after the first connection. The friend closes the Agent to stop remote commands; the operator can also call `revoke_temporary_session(request_id)` to invalidate the ticket and disconnect immediately. No enrollment file or startup service is created. See [temporary support security and workflow](docs/temporary-support.md). Existing permanent Agent enrollment remains unchanged.
+The Agent supports `join -gateway https://gateway.example.org -temporary -device temp-demo`. Temporary requests require explicit approval, have a 10-minute pending window and a 1-hour approved lifetime by default; the friend can explicitly request any positive duration (e.g. `-temporary-duration 3h30m`). The ticket is consumed after the first connection. The friend closes the Agent to stop remote commands; the operator can also call `enrollment.revoke` using the request ID to invalidate the ticket and disconnect immediately. No enrollment file or startup service is created. See [temporary support security and workflow](docs/temporary-support.md). Existing permanent Agent enrollment remains unchanged.
 
 ## Optional Base64 command text
 
-The MCP `process_execute` tool accepts an optional boolean `base64` argument, defaulting to `false`. When enabled, `command` must be standard (padded) RFC 4648 Base64 encoding of a UTF-8 native shell command. Gateway decodes it before normal validation and dispatch. Both `process.execute` and `task.submit` accept up to 64 KiB (65,536 bytes) of decoded UTF-8 text, and invalid Base64, malformed UTF-8, and NUL bytes are rejected.
+The `process.execute` operation accepts an optional boolean `base64` argument, defaulting to `false`. When enabled, `command` must be standard (padded) RFC 4648 Base64 encoding of a UTF-8 native shell command. Gateway decodes it before normal validation and dispatch. Both `process.execute` and `task.submit` accept up to 64 KiB (65,536 bytes) of decoded UTF-8 text, and invalid Base64, malformed UTF-8, and NUL bytes are rejected.
 
 ```json
 {

@@ -42,56 +42,31 @@ func joinURL(raw string) (string, string, error) {
 	}
 	return "", "", errors.New("Gateway must use HTTPS except when testing on localhost")
 }
+
+const enrollmentDir = "Reinor"
+
+func enrollmentBase() (string, error) {
+	if base := os.Getenv("LOCALAPPDATA"); base != "" {
+		return base, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config"), nil
+}
+
 func joinFile(device string) (string, error) {
 	if !validLocalDeviceID(device) {
 		return "", errors.New("invalid device name")
 	}
-	base := os.Getenv("LOCALAPPDATA")
-	if base == "" {
-		var err error
-		base, err = os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		base = filepath.Join(base, ".config")
+	base, err := enrollmentBase()
+	if err != nil {
+		return "", err
 	}
-	return compatibleJoinPath(base, device)
+	return filepath.Join(base, enrollmentDir, "joined-"+device+".json"), nil
 }
 
-// New enrollments use Reinor; existing enrollments remain in place.
-// Never copy, rewrite or silently choose between two credential files.
-func compatibleJoinPath(base, device string) (string, error) {
-	if !validLocalDeviceID(device) {
-		return "", errors.New("invalid device name")
-	}
-	name := "joined-" + device + ".json"
-	current := filepath.Join(base, "Reinor", name)
-	legacy := filepath.Join(base, "RinoMesh", name)
-	exists := func(path string) (bool, error) {
-		_, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		return err == nil, err
-	}
-	newExists, err := exists(current)
-	if err != nil {
-		return "", err
-	}
-	oldExists, err := exists(legacy)
-	if err != nil {
-		return "", err
-	}
-	if newExists && oldExists {
-		// Windows paths can resolve to the same file; these directory
-		// names are distinct, so refuse ambiguity rather than migrate.
-		return "", errors.New("multiple enrollment files; resolve manually before joining")
-	}
-	if oldExists {
-		return legacy, nil
-	}
-	return current, nil
-}
 func validLocalDeviceID(value string) bool {
 	if len(value) == 0 || len(value) > 64 {
 		return false

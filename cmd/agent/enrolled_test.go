@@ -9,7 +9,7 @@ import (
 
 func TestEnrolledCredentialReuse(t *testing.T) {
 	base := t.TempDir()
-	path := filepath.Join(base, "RinoMesh", "joined-test.json")
+	path := filepath.Join(base, "Reinor", "joined-test.json")
 	saved := joinCredential{Gateway: "https://example.org", DeviceID: "test", Ticket: "join_secret_test"}
 	if err := saveJoinCredential(path, saved); err != nil {
 		t.Fatal(err)

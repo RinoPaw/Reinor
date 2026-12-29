@@ -8,9 +8,9 @@ Enroll once and approve the matching request on your gateway.
 reinor join --enroll-only
 reinor status
 mkdir -p ~/.config/systemd/user
-install -m644 deploy/rinomesh-agent-linux.service ~/.config/systemd/user/
+install -m644 deploy/reinor-agent-linux.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now rinomesh-agent-linux.service
+systemctl --user enable --now reinor-agent-linux.service
 ```
 
 The user service starts the unique approved enrollment. With multiple

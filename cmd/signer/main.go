@@ -54,11 +54,11 @@ func accountID(pub ed25519.PublicKey) string {
 func homePath(override string)(string,error) {
  if override!="" {return filepath.Abs(override)}
  if xdg:=os.Getenv("XDG_CONFIG_HOME");xdg!="" {
-  return filepath.Join(xdg,"rinomesh","signer"),nil
+  return filepath.Join(xdg,"reinor","signer"),nil
  }
  home,err:=os.UserHomeDir()
  if err!=nil{return "",err}
- return filepath.Join(home,".config","rinomesh","signer"),nil
+ return filepath.Join(home,".config","reinor","signer"),nil
 }
 func keyPath(home string)string{return filepath.Join(home,"owner.key")}
 func loadOwner(home string)(ownerIdentity,error){

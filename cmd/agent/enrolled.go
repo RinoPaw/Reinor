@@ -23,26 +23,25 @@ func enrolledPaths(base, device string) ([]string, error) {
 	if device != "" && !validLocalDeviceID(device) {
 		return nil, errors.New("invalid device name")
 	}
+	dir := filepath.Join(base, enrollmentDir)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	var paths []string
-	for _, dir := range []string{"Reinor", "RinoMesh"} {
-		entries, err := os.ReadDir(filepath.Join(base, dir))
-		if errors.Is(err, os.ErrNotExist) {
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasPrefix(name, "joined-") || !strings.HasSuffix(name, ".json") {
 			continue
 		}
-		if err != nil {
-			return nil, err
+		id := strings.TrimSuffix(strings.TrimPrefix(name, "joined-"), ".json")
+		if !validLocalDeviceID(id) || (device != "" && device != id) {
+			continue
 		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if !strings.HasPrefix(name, "joined-") || !strings.HasSuffix(name, ".json") {
-				continue
-			}
-			id := strings.TrimSuffix(strings.TrimPrefix(name, "joined-"), ".json")
-			if !validLocalDeviceID(id) || (device != "" && device != id) {
-				continue
-			}
-			paths = append(paths, filepath.Join(base, dir, name))
-		}
+		paths = append(paths, filepath.Join(dir, name))
 	}
 	sort.Strings(paths)
 	return paths, nil
@@ -77,13 +76,9 @@ func enrolledMain(mode string, args []string) error {
 	}
 	path := *file
 	if path == "" {
-		base := os.Getenv("LOCALAPPDATA")
-		if base == "" {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
-			}
-			base = filepath.Join(home, ".config")
+		base, err := enrollmentBase()
+		if err != nil {
+			return err
 		}
 		paths, err := enrolledPaths(base, *device)
 		if err != nil {

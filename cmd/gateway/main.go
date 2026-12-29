@@ -33,7 +33,7 @@ import (
 var validDeviceID = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 
 func loadSecret(env string) string {
-	path := gatewayEnv(env)
+	path := os.Getenv(env)
 	if path == "" {
 		log.Fatalf("%s required", env)
 	}
@@ -734,9 +734,9 @@ func main() {
 	registerHealth(m, h, reg)
 	registerUpgrade(m, h, reg)
 	registerInteraction(m, h, reg)
-	joinDB := gatewayEnv("REINOR_JOIN_DB")
+	joinDB := os.Getenv("REINOR_JOIN_DB")
 	if joinDB == "" {
-		joinDB = "/tmp/rinomesh-joins.json"
+		log.Fatal("REINOR_JOIN_DB required: specify the existing registry path or a new private registry for a fresh install")
 	}
 	if err := reg.EnableJournal(m, joinDB+".executions"); err != nil {
 		log.Fatalf("open execution journal: %v", err)
@@ -800,7 +800,7 @@ func main() {
 		}
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	listen := gatewayEnv("REINOR_LISTEN_ADDR")
+	listen := os.Getenv("REINOR_LISTEN_ADDR")
 	if listen == "" {
 		listen = "127.0.0.1:18889"
 	}
