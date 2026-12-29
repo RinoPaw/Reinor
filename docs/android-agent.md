@@ -238,6 +238,16 @@ decision expressly authorizes it. A persistent session grants command
 execution under the Agent user, so keep the enrollment file private and avoid
 sharing the executable with credentials embedded (it embeds none).
 
+### Managed boot profile
+
+For an owner-managed phone, see the [boot module](../deploy/android-apatch/reinor-boot/README.md).
+Version 0.3 adds the external app-data group to the shell identity on every
+managed launch. It applies to commands and file transfers, including writes.
+Ordinary Termux sessions keep their own app identity. Diagnose a denied
+path with `id` and the ownership and mode of each parent directory. Use
+`file.inspect` on a regular file inside the directory. The group alone
+does not guarantee access on every Android build.
+
 ## Known limits
 
 - Termux/Android may stop long-running background work because of battery,
