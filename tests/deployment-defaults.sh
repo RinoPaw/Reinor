@@ -22,4 +22,5 @@ if git ls-files --error-unmatch deploy/android-apatch/reinor-boot/agent.conf >/d
   echo 'Ship only agent.conf.example' >&2
   bad=1
 fi
-exit "$bad"
+if [ "$bad" -ne 0 ]; then exit "$bad"; fi
+bash tests/android/boot.sh

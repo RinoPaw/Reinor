@@ -17,6 +17,10 @@ type visualFrame struct {
 	Truncated bool   `json:"truncated"`
 	W         int    `json:"physical_width"`
 	H         int    `json:"physical_height"`
+	OriginX   int    `json:"origin_x"`
+	OriginY   int    `json:"origin_y"`
+	Display   string `json:"display"`
+	DPI       int    `json:"dpi"`
 	meta      json.RawMessage
 	image     []byte
 	samples   []int
@@ -42,7 +46,9 @@ func frame(ctx context.Context, f Flow, call bridgeCall) (visualFrame, error) {
 		return v, errors.New("INVALID_OBSERVATION")
 	}
 	r := f.WaitRegion
-	if r.Right > v.W || r.Bottom > v.H || v.W > 32768 || v.H > 32768 {
+	if v.OriginX < -32768 || v.OriginX > 32767 || v.OriginY < -32768 || v.OriginY > 32767 ||
+		v.W < 1 || v.H < 1 || v.W > 32768 || v.H > 32768 || r.Left < v.OriginX || r.Top < v.OriginY ||
+		r.Right > v.OriginX+v.W || r.Bottom > v.OriginY+v.H {
 		return v, errors.New("INVALID_REGION")
 	}
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(img))
@@ -55,7 +61,7 @@ func frame(ctx context.Context, f Flow, call bridgeCall) (visualFrame, error) {
 	}
 	for y := r.Top; y < r.Bottom; y += 1 + (r.Bottom-r.Top)/96 {
 		for x := r.Left; x < r.Right; x += 1 + (r.Right-r.Left)/96 {
-			red, green, blue, _ := m.At(x*cfg.Width/v.W, y*cfg.Height/v.H).RGBA()
+			red, green, blue, _ := m.At((x-v.OriginX)*cfg.Width/v.W, (y-v.OriginY)*cfg.Height/v.H).RGBA()
 			v.samples = append(v.samples, int(red>>8), int(green>>8), int(blue>>8))
 		}
 	}
@@ -98,7 +104,7 @@ func visualTap(ctx context.Context, f Flow, call bridgeCall) ([]byte, []byte, er
 	f.Steps[0].WaitMS = 1 // delegate feedback to the pixel loop, not the tree
 	f2 := f
 	f2.WaitRegion = nil
-	raw, err := runFlow(ctx, f2, call)
+	raw, _, err := runFlow(ctx, f2, call)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -136,7 +142,8 @@ func visualTap(ctx context.Context, f Flow, call bridgeCall) ([]byte, []byte, er
 		case <-time.After(120 * time.Millisecond):
 		}
 		v, e := frame(ctx, f, call)
-		if e != nil || v.W != before.W || v.H != before.H {
+		if e != nil || v.W != before.W || v.H != before.H || v.OriginX != before.OriginX || v.OriginY != before.OriginY ||
+			v.Display != before.Display || v.DPI != before.DPI {
 			last = visualFrame{}
 			report["error"] = "DISPLAY_CHANGED"
 			if e != nil {

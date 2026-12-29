@@ -3,7 +3,7 @@
 .SYNOPSIS
   Manually apply a staged, SHA-256-pinned Reinor Windows Agent update.
 .DESCRIPTION
-  Run detached (for example through the existing MCP execute_command tool).
+  Run detached (for example through the existing MCP process_execute tool).
   Leaves the current enrollment ticket and Gateway untouched. A failed startup
   restores the previous executable and attempts to reconnect with it.
 #>

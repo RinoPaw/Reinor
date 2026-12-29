@@ -114,7 +114,7 @@ func TestGatewayRoutesByCapabilityAcrossOS(t *testing.T) {
 	done := make(chan wire.Envelope, 1)
 	fail := make(chan error, 1)
 	go func() {
-		response, err := h.capture(ctx, "future-linux-desktop", 720, 55, 3*time.Second)
+		response, err := h.capture(ctx, "future-linux-desktop", 720, 55, 3*time.Second, nil)
 		if err != nil {
 			fail <- err
 			return
@@ -156,8 +156,8 @@ func TestHeadlessAndUndeclaredCapabilityErrors(t *testing.T) {
 		{"headless", capability.NoDesktopSession},
 		{"no-capture", capability.Unsupported},
 	} {
-		_, err := h.capture(context.Background(), tc.id, 0, 0, time.Second)
-		var capErr *capabilityDispatchError
+		_, err := h.capture(context.Background(), tc.id, 0, 0, time.Second, nil)
+		var capErr *operationError
 		if !errors.As(err, &capErr) || capErr.Code != tc.code {
 			t.Fatalf("%s: code=%s expected, got %v", tc.id, tc.code, err)
 		}

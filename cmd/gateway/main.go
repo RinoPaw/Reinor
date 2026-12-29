@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -18,14 +19,15 @@ import (
 	"github.com/RinoPaw/Reinor/internal/capability"
 	"github.com/RinoPaw/Reinor/internal/dispatch"
 	"github.com/RinoPaw/Reinor/internal/events"
+	"github.com/RinoPaw/Reinor/internal/execution"
 	"github.com/RinoPaw/Reinor/internal/fileops"
 	"github.com/RinoPaw/Reinor/internal/oauthlocal"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/task"
+	"github.com/RinoPaw/Reinor/internal/ui"
 	"github.com/RinoPaw/Reinor/internal/wire"
 	"github.com/coder/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"path/filepath"
 )
 
 var validDeviceID = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
@@ -89,11 +91,12 @@ type pending struct {
 	progress chan wire.Envelope
 }
 type hub struct {
-	mu      sync.Mutex
-	agents  map[string]*agent
-	pending map[string]pending
-	known   map[string]string
-	stats   map[string]*connectionStats
+	inventory *inventory
+	mu        sync.Mutex
+	agents    map[string]*agent
+	pending   map[string]pending
+	known     map[string]string
+	stats     map[string]*connectionStats
 	// onEvent receives gateway-observed facts for MCP Events delivery.
 	// It must never block on the network or call back into the hub.
 	onEvent func(events.Event)
@@ -130,9 +133,10 @@ func (h *hub) register(a *agent) {
 	if s == nil {
 		s = &connectionStats{}
 		h.stats[a.id] = s
-	} else {
+	} else if s.registered {
 		s.reconnects++
 	}
+	s.registered = true
 	if old != nil {
 		s.disconnected = time.Now().UTC()
 		s.cause = "session_replaced"
@@ -141,6 +145,10 @@ func (h *hub) register(a *agent) {
 	s.seen = time.Now().UTC()
 	h.agents[a.id] = a
 	h.known[a.id] = a.os
+	if a.temporaryID == "" {
+		h.remember(a.id, a.os)
+		h.persist()
+	}
 	h.mu.Unlock()
 	if old != nil {
 		_ = old.conn.Close(websocket.StatusPolicyViolation, "device reconnected")
@@ -158,6 +166,9 @@ func (h *hub) remove(a *agent) {
 	if h.agents[a.id] == a {
 		removed = true
 		delete(h.agents, a.id)
+		if a.temporaryID == "" {
+			h.event(a.id, "offline", "", "")
+		}
 		reason = "transport_closed"
 		if s := h.stats[a.id]; s != nil {
 			s.disconnected = time.Now().UTC()
@@ -168,6 +179,10 @@ func (h *hub) remove(a *agent) {
 			}
 		}
 	}
+	if a.temporaryID != "" && h.agents[a.id] == nil {
+		delete(h.known, a.id)
+	}
+	h.persist()
 	for id, p := range h.pending {
 		if p.agent == a {
 			select {
@@ -216,12 +231,18 @@ func (h *hub) list() []map[string]any {
 				item["temporary_request_id"] = a.temporaryID
 				item["expires_at"] = a.temporaryExpiresAt.UTC().Format(time.RFC3339)
 			}
-			item["capabilities"] = append([]capability.Status(nil), a.capabilities...)
+			putCapabilities(item, a.capabilities)
 			item["capabilities_observed_at"] = a.capObserved.UTC().Format(time.RFC3339Nano)
 			item["file_transfer"] = a.fileTransfer
 		}
+		for k, v := range h.healthLocked(id) {
+			if _, exists := item[k]; !exists {
+				item[k] = v
+			}
+		}
 		arr = append(arr, item)
 	}
+	sortDevices(arr)
 	return arr
 }
 func (h *hub) completed(a *agent, v wire.Envelope) {
@@ -248,12 +269,12 @@ func (h *hub) completed(a *agent, v wire.Envelope) {
 	}
 }
 
-type capabilityDispatchError struct {
+type operationError struct {
 	Code    string
 	Message string
 }
 
-func (e *capabilityDispatchError) Error() string { return e.Message }
+func (e *operationError) Error() string { return e.Message }
 
 func (h *hub) deviceCapabilities(ctx context.Context, deviceID string) ([]capability.Status, time.Time, error) {
 	h.mu.Lock()
@@ -279,6 +300,7 @@ func (h *hub) deviceCapabilities(ctx context.Context, deviceID string) ([]capabi
 		h.mu.Unlock()
 		return nil, time.Time{}, errors.New("device reconnected during capability probe")
 	}
+	statuses = ui.MergeMeasurements(statuses, target.capabilities)
 	target.capabilities = statuses
 	target.capObserved = observed
 	h.mu.Unlock()
@@ -292,34 +314,34 @@ func (h *hub) execute(ctx context.Context, deviceID, cmd string, timeout time.Du
 	return h.dispatch(ctx, deviceID, wire.Envelope{Type: "execute", Command: cmd}, timeout)
 }
 
-func (h *hub) capture(ctx context.Context, deviceID string, maxWidth, quality uint32, timeout time.Duration) (wire.Envelope, error) {
+func (h *hub) capture(ctx context.Context, deviceID string, maxWidth, quality uint32, timeout time.Duration, expected *agent) (wire.Envelope, error) {
 	if maxWidth != 0 && (maxWidth < 320 || maxWidth > 3840) {
 		return wire.Envelope{}, errors.New("max_width must be between 320 and 3840")
 	}
 	if quality != 0 && (quality < 35 || quality > 90) {
 		return wire.Envelope{}, errors.New("quality must be between 35 and 90")
 	}
-	return h.dispatch(ctx, deviceID, wire.Envelope{Type: "capture_screen", Width: maxWidth, Quality: quality}, timeout)
+	return h.dispatchTarget(ctx, deviceID, wire.Envelope{Type: "capture_screen", Width: maxWidth, Quality: quality}, timeout, expected, nil, nil, nil)
 }
 
 func (h *hub) dispatch(ctx context.Context, deviceID string, request wire.Envelope, timeout time.Duration) (wire.Envelope, error) {
 	return h.dispatchTarget(ctx, deviceID, request, timeout, nil, nil, nil, nil)
 }
-func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.Envelope, timeout time.Duration, expected *agent, cancelTask <-chan struct{}, onDispatch func() error, onProgress func(wire.Envelope)) (wire.Envelope, error) {
+func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.Envelope, timeout time.Duration, expected *agent, cancelTask <-chan struct{}, onDispatch func() error, onProgress func(wire.Envelope)) (out wire.Envelope, dispatchErr error) {
 	if !validDeviceID.MatchString(deviceID) {
 		return wire.Envelope{}, errors.New("invalid device_id")
 	}
 	file := strings.HasPrefix(request.Type, "file_")
-	maxTimeout := 20 * time.Second
+	maxTimeout := execution.Dispatch
 	if request.Type == "execute_task" {
-		maxTimeout = time.Hour
+		maxTimeout = execution.TaskMax
 	} else if request.Type == fileops.Fetch {
-		maxTimeout = fileops.FetchTimeout + 5*time.Second
+		maxTimeout = fileops.FetchTimeout + execution.ReplyGrace
 	} else if file {
-		maxTimeout = 30 * time.Second
+		maxTimeout = execution.File
 	}
 	if timeout <= 0 || timeout > maxTimeout {
-		timeout = 20 * time.Second
+		timeout = execution.Dispatch
 	}
 	h.mu.Lock()
 	a := h.agents[deviceID]
@@ -341,7 +363,7 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 	}
 	h.mu.Unlock()
 	if a == nil {
-		return wire.Envelope{}, errors.New("device offline")
+		return wire.Envelope{}, &operationError{"DEVICE_OFFLINE", "device offline"}
 	}
 	if expected != nil && a != expected {
 		return wire.Envelope{}, errors.New("device connection changed before dispatch")
@@ -357,17 +379,17 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 		if hasCap && capStatus.Reason != "" {
 			code = capStatus.Reason
 		}
-		return wire.Envelope{}, &capabilityDispatchError{Code: code, Message: "desktop capture unavailable on device"}
+		return wire.Envelope{}, &operationError{Code: code, Message: "desktop capture unavailable on device"}
 	}
 	if required != "" {
 		if a.temporaryID != "" {
 			return wire.Envelope{}, errors.New("permanent device required")
 		}
 		if !hasCap || !capStatus.Supported || !capStatus.Available {
-			return wire.Envelope{}, fmt.Errorf("%s unavailable; update the Agent", required)
+			return wire.Envelope{}, &operationError{"PROVIDER_UNAVAILABLE", fmt.Sprintf("%s unavailable; update the Agent", required)}
 		}
 	} else if file && !a.fileTransfer {
-		return wire.Envelope{}, errors.New("agent has no file-v1 capability; update the agent first")
+		return wire.Envelope{}, &operationError{"PROVIDER_UNAVAILABLE", "agent has no file-v1 capability; update the agent first"}
 	}
 	id := request.TaskID
 	if id == "" {
@@ -433,11 +455,15 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 	wait := timeout
 	if !file {
 		request.TimeoutMS = uint32(timeout.Milliseconds())
-		wait += 5 * time.Second // allow the Agent to report its own deadline
+		wait += execution.ReplyGrace // allow the Agent to report its own deadline
 	}
 	// Cancelling a WebSocket write would close the shared connection. Once
 	// committed to sending, use an independent deadline and cancel by ID.
 	writeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if request.Type == "execute" || request.Type == "execute_task" {
+		defer func() { h.commandResult(deviceID, dispatchErr == nil && out.Error == "" && out.ExitCode == 0) }()
+	}
+	operation.Dispatched(ctx)
 	err = a.send(writeCtx, request)
 	cancel()
 	if err != nil {
@@ -452,7 +478,7 @@ func (h *hub) dispatchTarget(ctx context.Context, deviceID string, request wire.
 		detached = true
 		go func() {
 			defer cleanup()
-			if !cancelSent && (request.Type == "execute" || request.Type == "execute_task" || request.Type == "ui_request" || required != "") {
+			if !cancelSent && (request.Type == "execute" || request.Type == "execute_task" || request.Type == "ui_request" || request.Type == "managed" || required != "") {
 				if err := a.cancelCommand(id); err != nil {
 					log.Printf("cancel delivery failed device=%s task=%s: %v", deviceID, id, err)
 				}
@@ -556,6 +582,11 @@ func (h *hub) serveAgent(w http.ResponseWriter, r *http.Request, token string, j
 		a.temporaryExpiresAt = authorization.ExpiresAt
 	}
 	h.register(a)
+	if _, managed := capability.Find(statuses, "update.signed.v1"); managed {
+		ack, stop := context.WithTimeout(ctx, 3*time.Second)
+		_ = a.send(ack, wire.Envelope{Type: "registered"})
+		stop()
+	}
 	defer func() { h.remove(a); _ = c.CloseNow() }()
 	if a.temporaryID != "" {
 		timer := time.AfterFunc(time.Until(a.temporaryExpiresAt), func() { h.dropTemporary(a.temporaryID) })
@@ -629,10 +660,14 @@ func decodeExecuteCommand(args execArgs) (string, error) {
 type deviceArgs struct {
 	DeviceID string `json:"device_id" jsonschema:"Device ID from list_devices"`
 }
-type captureArgs struct {
-	DeviceID string `json:"device_id" jsonschema:"Owner-authorized device ID from list_devices"`
-	MaxWidth uint32 `json:"max_width,omitempty" jsonschema:"Maximum JPEG width in pixels (320-3840, default 1600)"`
-	Quality  uint32 `json:"quality,omitempty" jsonschema:"JPEG quality (35-90, default 75)"`
+
+func operationFailure(err error) *mcp.CallToolResult {
+	fields := map[string]string{"error": err.Error()}
+	var problem *operationError
+	if errors.As(err, &problem) {
+		fields["code"] = problem.Code
+	}
+	return result(fields, true)
 }
 
 func result(content any, isError bool) *mcp.CallToolResult {
@@ -640,16 +675,22 @@ func result(content any, isError bool) *mcp.CallToolResult {
 	return &mcp.CallToolResult{IsError: isError, Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
 }
 func registerExecuteTool(m *mcp.Server, h *hub, reg *operation.Registry) {
-	operation.Register(reg, m, operation.Spec{Name: "command.execute", Effect: operation.Action, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "execute_command", Description: "Run a native OS shell command (PowerShell on Windows, /bin/sh on Linux) on an online device. May change files or system state. Limit 65536 UTF-8 bytes after optional standard Base64 decoding. Use file.write_batch for file contents."}, func(ctx context.Context, req *mcp.CallToolRequest, args execArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "process.execute", Output: commandResponse(), Execution: dispatchPolicy(execution.Dispatch, operation.GatewayKey, "execution.inspect"), Effect: operation.Action, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "process_execute", Description: "Run a native OS shell command (PowerShell on Windows, /bin/sh on Linux) on an online device. May change files or system state. Limit 65536 UTF-8 bytes after optional standard Base64 decoding. Use file.write_batch for file contents."}, func(ctx context.Context, req *mcp.CallToolRequest, args execArgs) (*mcp.CallToolResult, any, error) {
 		command, err := decodeExecuteCommand(args)
 		if err != nil {
-			return result(map[string]string{"error": err.Error()}, true), nil, nil
+			return operationFailure(err), nil, nil
 		}
-		r, err := h.execute(ctx, args.DeviceID, command, 20*time.Second)
+		r, err := h.execute(ctx, args.DeviceID, command, execution.Dispatch)
 		if err != nil {
-			return result(map[string]string{"error": err.Error()}, true), nil, nil
+			return operationFailure(err), nil, nil
 		}
-		return result(map[string]any{"task_id": r.TaskID, "device_id": args.DeviceID, "exit_code": r.ExitCode, "stdout": string(r.Stdout), "stderr": string(r.Stderr), "error": r.Error}, r.Error != ""), nil, nil
+		res := result(commandResult{r.TaskID, args.DeviceID, r.ExitCode, string(r.Stdout), string(r.Stderr), r.Error}, r.Error != "")
+		if r.Error == "execution deadline exceeded" {
+			operation.Report(res, operation.Failed, "deadline_exceeded", "")
+		} else if r.Error == "" && r.ExitCode != 0 {
+			operation.Report(res, operation.Failed, "nonzero_exit", "")
+		}
+		return res, nil, nil
 	})
 }
 
@@ -687,59 +728,18 @@ func main() {
 		log.Fatal("invalid REINOR_MCP_MODE")
 	}
 	reg := operation.New(mode == "dual", h.operationAvailability)
-	operation.Register(reg, m, operation.Spec{Name: "device.list", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "list_devices", Description: "List online Reinor devices."}, func(ctx context.Context, req *mcp.CallToolRequest, args noArgs) (*mcp.CallToolResult, any, error) {
-		return result(h.list(), false), nil, nil
-	})
-	operation.Register(reg, m, operation.Spec{Name: "device.capabilities", Effect: operation.Read, Version: "1", Requires: []string{"online"}}, &mcp.Tool{Name: "get_device_capabilities", Description: "Probe device capabilities now; support and availability are separate and can change after login."}, func(ctx context.Context, req *mcp.CallToolRequest, args deviceArgs) (*mcp.CallToolResult, any, error) {
-		caps, observed, err := h.deviceCapabilities(ctx, args.DeviceID)
-		if err != nil {
-			return result(map[string]string{"error": err.Error()}, true), nil, nil
-		}
-		return result(map[string]any{
-			"device_id":    args.DeviceID,
-			"capabilities": caps,
-			"observed_at":  observed.Format(time.RFC3339Nano),
-		}, false), nil, nil
-	})
+	registerDeviceTools(m, h, reg)
 	registerExecuteTool(m, h, reg)
-	operation.Register(reg, m, operation.Spec{Name: "desktop.capture", Effect: operation.Action, Version: "1", Requires: []string{"online", "desktop.capture"}}, &mcp.Tool{Name: "capture_screen", Description: "Capture an explicitly owner-authorized interactive desktop on a device advertising desktop.capture. Returns JPEG and physical-pixel geometry; a headless device returns a structured unavailable error."}, func(ctx context.Context, req *mcp.CallToolRequest, args captureArgs) (*mcp.CallToolResult, any, error) {
-		r, err := h.capture(ctx, args.DeviceID, args.MaxWidth, args.Quality, 20*time.Second)
-		if err != nil {
-			code := "REQUEST_FAILED"
-			var capErr *capabilityDispatchError
-			if errors.As(err, &capErr) {
-				code = capErr.Code
-			}
-			return result(map[string]string{"device_id": args.DeviceID, "code": code, "error": err.Error()}, true), nil, nil
-		}
-		if r.Error != "" || len(r.Data) == 0 || r.MIMEType != "image/jpeg" {
-			message := r.Error
-			if message == "" {
-				message = "invalid or empty capture response"
-			}
-			code := r.ErrorCode
-			if code == "" {
-				code = capability.CaptureFailed
-			}
-			return result(map[string]string{"device_id": args.DeviceID, "code": code, "error": message}, true), nil, nil
-		}
-		info := map[string]any{
-			"device_id": args.DeviceID, "width": r.Width, "height": r.Height,
-			"physical_width": r.PhysicalWidth, "physical_height": r.PhysicalHeight,
-			"origin_x": r.OriginX, "origin_y": r.OriginY,
-			"mime_type": r.MIMEType,
-		}
-		meta, _ := json.Marshal(info)
-		return &mcp.CallToolResult{Content: []mcp.Content{
-			&mcp.TextContent{Text: string(meta)},
-			&mcp.ImageContent{MIMEType: r.MIMEType, Data: r.Data},
-		}}, nil, nil
-	})
 	registerUI(m, h, reg)
 	registerHealth(m, h, reg)
+	registerUpgrade(m, h, reg)
+	registerInteraction(m, h, reg)
 	joinDB := gatewayEnv("REINOR_JOIN_DB")
 	if joinDB == "" {
 		joinDB = "/tmp/rinomesh-joins.json"
+	}
+	if err := reg.EnableJournal(m, joinDB+".executions"); err != nil {
+		log.Fatalf("open execution journal: %v", err)
 	}
 	eventsStore, err := events.Open(joinDB + ".events")
 	if err != nil {
@@ -764,6 +764,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("open local OAuth: %v", err)
 	}
+	if e := h.loadInventory(joinDB+".devices", joins); e != nil {
+		log.Fatal(e)
+	}
+	go h.checkpoint()
+	registerInventory(m, h, reg)
+	registerRollout(m, h, reg)
 	issuers := oauthlocal.Authorities{origin: login}
 	eventsDispatcher.Authorized = issuers.Active
 	registerJoinTools(m, joins, h, reg)
@@ -781,6 +787,9 @@ func main() {
 	// preserves the existing owner bearer token for legacy local integrations.
 	reg.Install(m)
 	login.InstallRoutes(mux)
+	for _, path := range []string{"GET /devices", "GET /devices.json"} {
+		mux.Handle(path, login.Protect(http.HandlerFunc(h.dashboard)))
+	}
 	mux.Handle("/mcp", login.Protect(handler))
 	joinRoutes(mux, joins)
 	mux.HandleFunc("/agent/ws", func(w http.ResponseWriter, r *http.Request) { h.serveAgent(w, r, agentToken, joins) })
@@ -820,5 +829,22 @@ func main() {
 	} else {
 		log.Printf("reinor gateway listening %s; alternate MCP listeners=%d", listen, len(alternates))
 	}
+	go h.gatewayReady(listen)
 	log.Fatal(serveMCPListeners(servers))
+}
+
+func registerDeviceTools(m *mcp.Server, h *hub, reg *operation.Registry) {
+	operation.Register(reg, m, operation.Spec{Name: "device.list", Output: deviceResponse("inventory"), Effect: operation.Read, Version: "4"}, &mcp.Tool{Name: "list_devices", Description: "List known online and offline devices, display names, last seen and 24h command success."}, func(ctx context.Context, req *mcp.CallToolRequest, args noArgs) (*mcp.CallToolResult, any, error) {
+		return result(h.list(), false), nil, nil
+	})
+	operation.Register(reg, m, operation.Spec{Name: "device.capabilities", Output: deviceResponse("providers"), Execution: dispatchPolicy(5*time.Second, "", ""), Effect: operation.Read, Version: "2", Requires: []string{"online"}}, &mcp.Tool{Name: "get_device_capabilities", Description: "Probe device capabilities now; support and availability are separate and can change after login."}, func(ctx context.Context, req *mcp.CallToolRequest, args deviceArgs) (*mcp.CallToolResult, any, error) {
+		caps, observed, err := h.deviceCapabilities(ctx, args.DeviceID)
+		if err != nil {
+			return operationFailure(err), nil, nil
+		}
+		out := map[string]any{"device_id": args.DeviceID, "observed_at": observed.Format(time.RFC3339Nano)}
+		putCapabilities(out, caps)
+		out["providers"] = reg.Providers(args.DeviceID)
+		return result(out, false), nil, nil
+	})
 }

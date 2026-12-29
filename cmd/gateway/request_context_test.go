@@ -22,7 +22,7 @@ func TestHTTPDisconnectCancelsDispatchedCommand(t *testing.T) {
 	reg.Install(m)
 	srv := httptest.NewServer(newMCPHandler(m))
 	defer srv.Close()
-	op := reg.Discover(operation.DiscoverArgs{Operation: "command.execute"})[0]
+	op := reg.Discover(operation.DiscoverArgs{Operation: "process.execute"})[0]
 	data, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{"name": "invoke", "arguments": map[string]any{

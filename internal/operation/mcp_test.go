@@ -14,12 +14,14 @@ func TestStableMCPContract(t *testing.T) {
 	for _, version := range []string{"1", "2"} {
 		server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil)
 		r := New(false, nil)
+		calls := 0
 		handler := func(_ context.Context, _ *mcp.CallToolRequest, args sampleArgs) (*mcp.CallToolResult, any, error) {
+			calls++
 			return success(args), nil, nil
 		}
-		Register(r, server, Spec{Name: "sample.read", Effect: Read, Version: "1"}, &mcp.Tool{Name: "sample_read", Description: "Read sample"}, handler)
+		Register(r, server, Spec{Output: JSON[sampleArgs]("sample"), Name: "sample.read", Effect: Read, Version: "1"}, &mcp.Tool{Name: "sample_read", Description: "Read sample"}, handler)
 		if version == "2" {
-			Register(r, server, Spec{Name: "sample.new", Effect: Action, Version: "1"}, &mcp.Tool{Name: "sample_new", Description: "New action"}, handler)
+			Register(r, server, Spec{Output: JSON[sampleArgs]("sample"), Name: "sample.new", Effect: Action, Version: "1"}, &mcp.Tool{Name: "sample_new", Description: "New action"}, handler)
 		}
 		r.Install(server)
 		st, ct := mcp.NewInMemoryTransports()
@@ -48,6 +50,36 @@ func TestStableMCPContract(t *testing.T) {
 			baseline = current
 		} else if string(current) != string(baseline) {
 			t.Fatal("fixed MCP contract changed after adding an operation")
+		}
+		native, name, target := "sample_read", "sample.read", "query"
+		if version == "2" {
+			native, name, target = "sample_new", "sample.new", "invoke"
+		}
+		stale, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: native, Arguments: map[string]any{"name": "cached"}})
+		if err != nil || !stale.IsError || calls != 0 {
+			t.Fatalf("cached tool executed: %+v %v", stale, err)
+		}
+		raw, err := json.Marshal(stale.StructuredContent)
+		var hint struct {
+			Execution Receipt           `json:"execution"`
+			Output    map[string]string `json:"output"`
+		}
+		if err != nil || json.Unmarshal(raw, &hint) != nil || hint.Execution.ErrorCode != "STALE_TOOL" || hint.Execution.Recovery != "discover" || hint.Execution.Name != name || hint.Output["entrypoint"] != target {
+			t.Fatalf("missing rediscovery advice: %s", raw)
+		}
+		index, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "discover", Arguments: map[string]any{}})
+		if err != nil || index.IsError {
+			t.Fatal(err, index)
+		}
+		var catalogIndex struct {
+			Tree map[string][]string `json:"tree"`
+		}
+		if err = json.Unmarshal([]byte(index.Content[0].(*mcp.TextContent).Text), &catalogIndex); err != nil {
+			t.Fatal(err)
+		}
+		actions := catalogIndex.Tree["sample"]
+		if version == "1" && (len(actions) != 1 || actions[0] != "read") || version == "2" && (len(actions) != 2 || actions[0] != "new" || actions[1] != "read") {
+			t.Fatal(catalogIndex)
 		}
 		if version == "2" {
 			out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "discover", Arguments: map[string]any{"operation": "sample.new"}})

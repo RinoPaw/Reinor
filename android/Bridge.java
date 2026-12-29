@@ -47,7 +47,12 @@ public final class Bridge {
         });
     }
     private static String str(CharSequence s) {
-        return s == null ? "" : s.subSequence(0, Math.min(256,s.length())).toString();
+        return prefix(full(s),256);
+    }
+    // Invalidate only this automation client's node cache on Android 14+.
+    // Accessibility events can be absent while a window is first attached.
+    private static void refreshNodes() {
+        if (android.os.Build.VERSION.SDK_INT>=34) ui.clearCache();
     }
     private static AccessibilityNodeInfo root(String pkg) throws Exception {
         AccessibilityNodeInfo n = ui.getRootInActiveWindow();
@@ -58,48 +63,127 @@ public final class Bridge {
     private static void putString(JSONObject obj, String k, String v) throws JSONException {
         if (!v.isEmpty()) obj.put(k,v);
     }
+    private static String full(CharSequence s) {
+        return s == null ? "" : s.toString();
+    }
+    private static String prefix(String s, int limit) {
+        return s.codePointCount(0,s.length()) <= limit ? s : s.substring(0,s.offsetByCodePoints(0,limit));
+    }
+
+    // References are local to a package, window, tree position and complete
+    // non-password value. No handles, text or screenshots survive a request.
+    private static final class Node {
+        final AccessibilityNodeInfo view;
+        final int index;
+        final String path, text, desc, id, ref, shape;
+        final JSONObject json;
+        final boolean secret, passive;
+
+        Node(AccessibilityNodeInfo n, String path, int index) throws Exception {
+            this.view=n;
+            this.index=index;
+            this.path=path;
+            secret=n.isPassword();
+            text=secret ? "" : full(n.getText());
+            desc=secret ? "" : full(n.getContentDescription());
+            id=full(n.getViewIdResourceName());
+            Rect b=new Rect();
+            n.getBoundsInScreen(b);
+            json=new JSONObject().put("bounds",new JSONArray(new int[]{b.left,b.top,b.right,b.bottom}));
+            putString(json,"class",str(n.getClassName()));
+            putString(json,"description",prefix(desc,256));
+            putString(json,"id",prefix(id,256));
+            if (secret) json.put("password",true);
+            if (n.isClickable()) json.put("clickable",true);
+            if (n.isEditable()) json.put("editable",true);
+            if (n.isChecked()) json.put("checked",true);
+            if (n.isSelected()) json.put("selected",true);
+            if (n.isFocused()) json.put("focused",true);
+            if (!n.isEnabled()) json.put("disabled",true);
+            passive=!secret && !text.isEmpty() && !n.isClickable() && !n.isLongClickable() &&
+                !n.isEditable() && !n.isCheckable() && !n.isFocused() && n.getChildCount()==0;
+            // Keep all non-text properties in the state even if the caller
+            // explicitly tolerates a single changing label.
+            shape=new JSONArray().put(n.getPackageName()).put(n.getWindowId()).put(path)
+                .put(json).put(desc).put(id).put(passive).put(n.getChildCount()).toString();
+            ref=index+":"+digest(new JSONArray().put(shape).put(text));
+            if (!secret) json.put("ref",ref);
+            putString(json,"text",prefix(text,256));
+            int length=text.codePointCount(0,text.length());
+            if (!secret && (length>0 || n.isEditable())) json.put("text_length",length);
+            if (length>256) json.put("text_truncated",true);
+        }
+
+        boolean matches(String label, String resource) {
+            return !secret && (!label.isEmpty() || !resource.isEmpty()) &&
+                (label.isEmpty() || text.equals(label) || desc.equals(label)) &&
+                (resource.isEmpty() || id.equals(resource));
+        }
+
+        boolean selectedBy(JSONObject a) {
+            String label=a.optString("text"), resource=a.optString("resource_id");
+            return !secret && (label.isEmpty() && resource.isEmpty() || matches(label,resource)) &&
+                (!a.has("ref") || ref.equals(a.optString("ref"))) &&
+                (!a.has("class") || a.optString("class").equals(str(view.getClassName()))) &&
+                (!a.optBoolean("editable") || view.isEditable()) &&
+                (!a.optBoolean("focused") || view.isFocused());
+        }
+    }
+
     private static final class Tree {
-        final JSONArray nodes = new JSONArray();
-        final List<AccessibilityNodeInfo> matches = new ArrayList<>();
+        final JSONArray nodes=new JSONArray();
+        final ArrayList<Node> visible=new ArrayList<>();
         boolean truncated;
-        Tree(AccessibilityNodeInfo root, String text, String id, boolean describe) throws Exception {
-            ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
-            q.add(root);
-            int seen = 0;
+        Tree(AccessibilityNodeInfo root) throws Exception {
+            ArrayDeque<android.util.Pair<AccessibilityNodeInfo,String>> q=new ArrayDeque<>();
+            q.add(android.util.Pair.create(root,""));
+            int seen=0;
             while (!q.isEmpty()) {
-                AccessibilityNodeInfo n = q.removeFirst();
+                android.util.Pair<AccessibilityNodeInfo,String> item=q.removeFirst();
+                AccessibilityNodeInfo n=item.first;
                 seen++;
                 if (n.isVisibleToUser()) {
-                    boolean secret = n.isPassword();
-                    String label = secret ? "" : str(n.getText());
-                    String desc = secret ? "" : str(n.getContentDescription());
-                    String resource = str(n.getViewIdResourceName());
-                    if (!secret && (!text.isEmpty() || !id.isEmpty()) && (text.isEmpty() ||
-                         text.equals(label) || text.equals(desc)) && (id.isEmpty() || id.equals(resource))) matches.add(n);
-                    if (describe) {
-                        Rect b = new Rect();
-                        n.getBoundsInScreen(b);
-                        JSONObject o = new JSONObject().put("bounds",new JSONArray(new int[]{b.left,b.top,b.right,b.bottom}));
-                        putString(o,"class",str(n.getClassName()));
-                        putString(o,"text",label);
-                        putString(o,"description",desc);
-                        putString(o,"id",resource);
-                        if (secret) o.put("password",true);
-                        if (n.isClickable()) o.put("clickable",true);
-                        if (n.isEditable()) o.put("editable",true);
-                        if (n.isChecked()) o.put("checked",true);
-                        if (n.isSelected()) o.put("selected",true);
-                        if (n.isFocused()) o.put("focused",true);
-                        if (!n.isEnabled()) o.put("disabled",true);
-                        nodes.put(o);
-                    }
+                    Node node=new Node(n,item.second,visible.size());
+                    visible.add(node);
+                    nodes.put(node.json);
                 }
                 for (int i=0; i<n.getChildCount(); i++) {
-                    if (seen + q.size() >= MAX_NODES) { truncated=true; break; }
-                    AccessibilityNodeInfo child = n.getChild(i);
-                    if (child != null) q.add(child);
+                    if (seen+q.size()>=MAX_NODES) { truncated=true; break; }
+                    AccessibilityNodeInfo child=n.getChild(i);
+                    if (child!=null) q.add(android.util.Pair.create(child,item.second+"/"+i));
                 }
             }
+        }
+
+        boolean contains(String text,String id) {
+            for (Node n:visible) if (n.matches(text,id)) return true;
+            return false;
+        }
+
+        Node target(JSONObject a) throws Exception {
+            Node found=null;
+            for (Node n:visible) {
+                if (!n.selectedBy(a)) continue;
+                check(found==null,"AMBIGUOUS_TARGET");
+                found=n;
+            }
+            check(found!=null,"TARGET_NOT_FOUND");
+            return found;
+        }
+
+        void read(JSONObject a,JSONObject out) throws Exception {
+            String ref=a.getString("read_ref");
+            for (Node n:visible) {
+                if (n.secret || !ref.equals(n.ref)) continue;
+                int start=a.optInt("offset"), length=n.text.codePointCount(0,n.text.length());
+                check(start>=0 && start<=length,"OFFSET_OUT_OF_RANGE");
+                int end=start+Math.min(length-start,a.optInt("limit",256));
+                out.put("segment",new JSONObject().put("ref",ref).put("offset",start)
+                    .put("text",n.text.substring(n.text.offsetByCodePoints(0,start),n.text.offsetByCodePoints(0,end)))
+                    .put("next_offset",end).put("text_length",length).put("done",end==length));
+                return;
+            }
+            throw new Failure("STALE_REF");
         }
     }
     private static void guard(AccessibilityNodeInfo active, String pkg) throws Exception {
@@ -153,11 +237,18 @@ public final class Bridge {
             throw e;
         }
     }
-    // Fingerprint only the redacted data exposed to the caller. Include window
-    // identity even when two apps render an otherwise identical tree.
-    private static String state(String pkg, int win, Tree tree) throws Exception {
-        byte[] data = new JSONArray().put(pkg).put(win).put(tree.truncated).put(tree.nodes)
-            .toString().getBytes("UTF-8");
+    // A changed ref can only replace the digest at its original index.
+    // The shape, path and every other node remain part of the comparison.
+    private static String state(String pkg, int win, Tree tree, int index, String dynamic) throws Exception {
+        JSONArray items=new JSONArray();
+        for (Node n:tree.visible) {
+            items.put(n.shape).put(n.index==index ? dynamic : n.ref);
+        }
+        return digest(new JSONArray().put(pkg).put(win).put(tree.truncated).put(items));
+    }
+
+    private static String digest(JSONArray value) throws Exception {
+        byte[] data=value.toString().getBytes("UTF-8");
         byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(data);
         StringBuilder key = new StringBuilder(64);
         for (byte b : digest) {
@@ -185,13 +276,16 @@ public final class Bridge {
             AccessibilityNodeInfo active = root(pkg);
             int win = active.getWindowId();
             check(!action || win == window, "WINDOW_CHANGED");
-            Tree tree = new Tree(active,a.optString("wait_text"),a.optString("wait_id"),true);
+            Tree tree = new Tree(active);
             guard(active,pkg);
-            String key = state(pkg,win,tree);
+            String key = state(pkg,win,tree,-1,"");
+            boolean matched=(!condition || tree.contains(a.optString("wait_text"),a.optString("wait_id"))) &&
+                !tree.contains(a.optString("wait_gone"),"");
             long now = SystemClock.uptimeMillis();
             out.put("window_id",win).put("state",key).put("truncated",tree.truncated);
             if (!action) {
-                if (!key.equals(previous) && (!condition || !tree.matches.isEmpty())) {
+                if (a.has("read_ref")) { tree.read(a,out); return; }
+                if (!key.equals(previous) && matched) {
                     if (condition) out.put("matched",true);
                     describe(out,tree,key);
                     return;
@@ -205,7 +299,7 @@ public final class Bridge {
                 check(!tree.truncated,"INCOMPLETE_TREE");
                 // Require the same changed result twice, separated by a short
                 // settling interval, before allowing a dependent action.
-                if (!key.equals(previous) && (!condition || !tree.matches.isEmpty())) {
+                if (!key.equals(previous) && matched) {
                     if (!key.equals(candidate)) { candidate = key; first = now; }
                     else if (now-first >= 80) {
                         describe(out,tree,key);
@@ -220,10 +314,34 @@ public final class Bridge {
                 }
             }
             long delay = candidate == null ? 250 : Math.max(1,80-(now-first));
+            boolean idle;
             synchronized (events) {
                 if (generation == rev) events.wait(Math.max(1,Math.min(delay,end-now)));
+                idle=generation==rev;
             }
+            // The bounded poll should not keep sampling the same cached tree.
+            if (idle && candidate==null) refreshNodes();
         }
+    }
+
+    private static byte[] capture(JSONObject a, JSONObject out) throws Exception {
+        Bitmap b;
+        try { b=ui.takeScreenshot(); }
+        catch (SecurityException denied) { throw new Failure("CAPTURE_DENIED"); }
+        check(b!=null,"CAPTURE_UNAVAILABLE");
+        try {
+            int w=b.getWidth(),h=b.getHeight(), limit=a.optInt("max_width",720);
+            out.put("physical_width",w).put("physical_height",h);
+            if (w>limit) {
+                Bitmap small=Bitmap.createScaledBitmap(b,limit,Math.max(1,h*limit/w),true);
+                b.recycle(); b=small;
+            }
+            out.put("width",b.getWidth()).put("height",b.getHeight());
+            ByteArrayOutputStream os=new ByteArrayOutputStream();
+            check(b.compress(Bitmap.CompressFormat.JPEG,a.optInt("quality",75),os),"JPEG_FAILED");
+            check(os.size()<=2500000,"REDUCE_IMAGE_SIZE");
+            return os.toByteArray();
+        } finally { b.recycle(); }
     }
 
     private static byte[] handle(JSONObject a, JSONObject out) throws Exception {
@@ -232,6 +350,7 @@ public final class Bridge {
             out.put("uid",android.os.Process.myUid()).put("sdk",android.os.Build.VERSION.SDK_INT);
             return null;
         }
+        if (!op.equals("capture")) refreshNodes();
         AccessibilityNodeInfo r=root(pkg);
         String foreground=str(r.getPackageName());
         int win=r.getWindowId();
@@ -246,41 +365,47 @@ public final class Bridge {
             }
             byte[] bytes=null;
             if (op.equals("capture") || a.optBoolean("screenshot")) {
-                Bitmap b;
-                try { b=ui.takeScreenshot(); }
-                catch (SecurityException denied) { throw new Failure("CAPTURE_DENIED"); }
-                check(b!=null,"CAPTURE_UNAVAILABLE");
-                try {
-                    int w=b.getWidth(),h=b.getHeight(), limit=a.optInt("max_width",720);
-                    out.put("physical_width",w).put("physical_height",h);
-                    if (w>limit) {
-                        Bitmap small=Bitmap.createScaledBitmap(b,limit,Math.max(1,h*limit/w),true);
-                        b.recycle(); b=small;
-                    }
-                    out.put("width",b.getWidth()).put("height",b.getHeight());
-                    ByteArrayOutputStream os=new ByteArrayOutputStream();
-                    check(b.compress(Bitmap.CompressFormat.JPEG,a.optInt("quality",75),os),"JPEG_FAILED");
-                    check(os.size()<=2500000,"REDUCE_IMAGE_SIZE");
-                    bytes=os.toByteArray();
-                } finally { b.recycle(); }
+                bytes=capture(a,out);
             }
             guard(r,foreground);
             return bytes;
         }
         check(!pkg.isEmpty(),"PACKAGE_REQUIRED");
         check(a.getInt("window_id")==win,"WINDOW_CHANGED");
-        String text=a.optString("text"), id=a.optString("resource_id");
-        Tree tree=new Tree(r,text,id,true);
-        check(!tree.truncated, "INCOMPLETE_TREE");
-        check(state(pkg,win,tree).equals(a.getString("expected_state")), "STALE_STATE");
+        Tree tree=new Tree(r);
+        guard(r,pkg);
+        check(!tree.truncated,"INCOMPLETE_TREE");
+        String previous=state(pkg,win,tree,-1,"");
+        String expected=a.getString("expected_state");
+        String dynamic=a.optString("dynamic_ref");
+        String gone=a.optString("wait_gone");
+        boolean changed=!previous.equals(expected);
+        int index=dynamic.isEmpty() ? -1 : Integer.parseInt(dynamic.substring(0,dynamic.indexOf(':')));
+        Node leaf=index>=0 && index<tree.visible.size() ? tree.visible.get(index) : null;
+        // When the old leaf has moved, disappeared or become interactive,
+        // return the new tree just like any other same-window state mismatch.
+        if (changed && (leaf==null || !leaf.passive ||
+                !expected.equals(state(pkg,win,tree,index,dynamic)))) {
+            describe(out,tree,previous);
+            out.put("error","STALE_STATE");
+            return null;
+        }
+        if (!gone.isEmpty()) check(tree.contains(gone,""),"OLD_LABEL_NOT_FOUND");
+        if (!dynamic.isEmpty()) {
+            check(leaf!=null && leaf.passive && (changed || leaf.ref.equals(dynamic)) &&
+                !leaf.matches(gone,""),"INVALID_DYNAMIC_REF");
+            // A preexisting button and a ticking clock cannot confirm an action.
+            check(!gone.isEmpty() || !tree.contains(a.optString("wait_text"),a.optString("wait_id")),
+                "CONDITION_ALREADY_MET");
+            if (changed) out.put("revalidated",true);
+        }
         if (op.equals("input") || (op.equals("tap") && !a.has("x"))) {
-            check(tree.matches.size()==1,tree.matches.isEmpty()?"TARGET_NOT_FOUND":"AMBIGUOUS_TARGET");
-            AccessibilityNodeInfo n=tree.matches.get(0);
+            Node target=tree.target(a);
+            AccessibilityNodeInfo n=target.view;
             guard(r,pkg);
             check(n.refresh() && n.isVisibleToUser() && n.isEnabled() && !n.isPassword() &&
                 pkg.equals(str(n.getPackageName())) && n.getWindowId()==win &&
-                (text.isEmpty() || text.equals(str(n.getText())) || text.equals(str(n.getContentDescription()))) &&
-                (id.isEmpty() || id.equals(str(n.getViewIdResourceName()))),"TARGET_CHANGED");
+                target.ref.equals(new Node(n,target.path,target.index).ref),"TARGET_CHANGED");
             if (op.equals("input")) {
                 Bundle b=new Bundle();
                 b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,a.getString("value"));
@@ -298,7 +423,25 @@ public final class Bridge {
             } else gesture(a,win,op.equals("swipe"));
         }
         out.put("action_accepted",true);
-        feedback(a,out,pkg,win,a.getString("expected_state"),true);
+        long begin=SystemClock.elapsedRealtime();
+        try {
+            // Compare with the actual pre-action tree, never the pre-drift state.
+            feedback(a,out,pkg,win,previous,true);
+        } finally {
+            out.put("wait_ms",SystemClock.elapsedRealtime()-begin);
+        }
+        if (a.optBoolean("screenshot")) {
+            try {
+                guard(r,pkg);
+                byte[] bytes=capture(a,out);
+                guard(r,pkg);
+                return bytes;
+            } catch (Failure e) {
+                out.put("screenshot_error",e.getMessage());
+            } catch (Exception e) {
+                out.put("screenshot_error","CAPTURE_FAILED");
+            }
+        }
         return null;
     }
     public static void main(String[] args) {
@@ -318,9 +461,9 @@ public final class Bridge {
                 long start=SystemClock.elapsedRealtime();
                 JSONObject out=new JSONObject(); byte[] image=null;
                 try { image=handle(new JSONObject(new String(buf,"UTF-8")),out); }
-                catch (Failure e) {out.remove("nodes");out.put("error",e.getMessage());}
-                catch (SecurityException e) {out.remove("nodes");out.put("error","WINDOW_ACCESS_DENIED");}
-                catch (Exception e) {out.remove("nodes");out.put("error",e.getClass().getSimpleName());}
+                catch (Failure e) {out.remove("nodes");out.remove("segment");out.put("error",e.getMessage());}
+                catch (SecurityException e) {out.remove("nodes");out.remove("segment");out.put("error","WINDOW_ACCESS_DENIED");}
+                catch (Exception e) {out.remove("nodes");out.remove("segment");out.put("error",e.getClass().getSimpleName());}
                 out.put("elapsed_ms",SystemClock.elapsedRealtime()-start);
                 byte[] meta=out.toString().getBytes("UTF-8");
                 if (meta.length>1048576) {

@@ -4,11 +4,12 @@ import (
 	"encoding/json"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/RinoPaw/Reinor/internal/capability"
 )
 
-// ui.v2 routes guarded foreground requests. The finer entries are independent
+// ui.v3 routes guarded foreground requests. The finer entries are independent
 // observations; no startup screenshot, accessibility connection or test tap.
 const (
 	VisualFeedback = "ui.visual.v1"
@@ -18,9 +19,17 @@ const (
 	injectID       = "ui.inject"
 )
 
+// Shell commands such as input tap never pass through these backends.
+var backends = map[string]string{
+	observeID: "UiAutomation.getRootInActiveWindow",
+	captureID: "UiAutomation.takeScreenshot",
+	inputID:   "AccessibilityNodeInfo.performAction",
+	injectID:  "UiAutomation.injectInputEvent",
+}
+
 type observations struct {
 	mu      sync.Mutex
-	results map[string]string
+	results map[string]capability.Status
 }
 
 func (o *observations) statuses(uid int, launcher bool, dump string) []capability.Status {
@@ -53,10 +62,14 @@ func (o *observations) statuses(uid int, launcher bool, dump string) []capabilit
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	status := func(id, why string) capability.Status {
-		if code, known := o.results[id]; known && base == "" {
-			why = code
+		if got, known := o.results[id]; known && base == "" {
+			return got
 		}
-		return capability.Status{ID: id, Supported: true, Available: why == "", Reason: why}
+		st := capability.Status{ID: id, Supported: true, Available: why == "", Reason: why}
+		if name, ok := backends[id]; ok {
+			st.Backend, st.Evidence = name, "estimate"
+		}
+		return st
 	}
 	tree := reason("RETRIEVE_WINDOW_CONTENT")
 	return []capability.Status{
@@ -89,8 +102,10 @@ func operationID(c Command) string {
 // is not a permission denial. A later successful call clears a denial.
 func (o *observations) record(c Command, meta []byte) {
 	var r struct {
-		Error    string `json:"error"`
-		Accepted bool   `json:"action_accepted"`
+		CaptureError string `json:"screenshot_error"`
+		ImageWidth   int    `json:"width"`
+		Error        string `json:"error"`
+		Accepted     bool   `json:"action_accepted"`
 	}
 	if json.Unmarshal(meta, &r) != nil {
 		return
@@ -98,25 +113,71 @@ func (o *observations) record(c Command, meta []byte) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.results == nil {
-		o.results = make(map[string]string)
+		o.results = make(map[string]capability.Status)
+	}
+	set := func(id, code string) {
+		if backend, ok := backends[id]; ok {
+			o.results[id] = capability.Status{ID: id, Supported: true, Available: code == "", Reason: code, Backend: backend, Evidence: "observed", VerifiedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+		}
+	}
+	if r.Accepted {
+		set(operationID(c), "")
 	}
 	switch r.Error {
 	case "CAPTURE_DENIED":
-		o.results[captureID] = r.Error
+		set(captureID, r.Error)
 	case "INJECTION_DENIED":
-		o.results[injectID] = r.Error
+		set(injectID, r.Error)
 	case "NODE_ACTION_DENIED":
-		o.results[inputID] = r.Error
+		set(inputID, r.Error)
 	case "WINDOW_ACCESS_DENIED":
-		o.results[observeID] = r.Error
+		set(observeID, r.Error)
 	case "":
-		o.results[operationID(c)] = ""
-		if c.Screenshot {
-			o.results[captureID] = ""
-		}
-	default:
-		if r.Accepted {
-			o.results[operationID(c)] = ""
+		if c.Op == "observe" || c.Op == "capture" {
+			set(operationID(c), "")
 		}
 	}
+	if c.Screenshot && r.ImageWidth > 0 && (r.Error == "" || r.Error == "WAIT_TIMEOUT") {
+		set(captureID, "")
+	}
+	if r.CaptureError == "CAPTURE_DENIED" {
+		set(captureID, r.CaptureError)
+	}
+}
+
+// Only measured UI features travel with a reply. No extra dumpsys or round trip.
+func (o *observations) measurements() []byte {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.results) == 0 {
+		return nil
+	}
+	var changed []capability.Status
+	for _, st := range o.results {
+		changed = append(changed, st)
+	}
+	data, _ := capability.Encode(changed)
+	return data
+}
+
+// MergeMeasurements returns a copy. A late result must never replace newer
+// evidence or add a feature the connection did not advertise.
+func MergeMeasurements(current, updates []capability.Status) []capability.Status {
+	merged := append([]capability.Status(nil), current...)
+	for i, old := range merged {
+		backend, ok := backends[old.ID]
+		if !ok || !old.Supported {
+			continue
+		}
+		next, ok := capability.Find(updates, old.ID)
+		if !ok || !next.Supported || next.Backend != backend || next.Evidence != "observed" {
+			continue
+		}
+		when, err := time.Parse(time.RFC3339Nano, next.VerifiedAt)
+		prev, _ := time.Parse(time.RFC3339Nano, old.VerifiedAt)
+		if err == nil && when.After(prev) {
+			merged[i] = next
+		}
+	}
+	return merged
 }

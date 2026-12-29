@@ -63,20 +63,41 @@ type deliveriesArgs struct {
 	Limit   int    `json:"limit,omitempty" jsonschema:"Maximum records (default 20, maximum 100)"`
 }
 
+type publishReceipt struct {
+	EventID string `json:"event_id"`
+	Queued  int    `json:"queued"`
+}
+
+type deliveryHistory struct {
+	Deliveries []events.DeliveryRecord `json:"deliveries"`
+}
+
 func registerEventOperations(m *mcp.Server, reg *operation.Registry, d *events.Dispatcher) {
-	operation.Register(reg, m, operation.Spec{Name: "event.publish", Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "publish_event", Description: "Publish a terminal experiment state or a short collaboration update to existing matching subscriptions. Do not forward instructions, logs, credentials or webhook data. Do not echo received events."},
+	operation.Register(reg, m, operation.Spec{
+		Name: "event.publish", Effect: operation.Action, Version: "2",
+		Output:    operation.JSON[publishReceipt]("event_queue").WithError("INVALID_EVENT", "Check the event name, source and required fields."),
+		Execution: operation.Policy{Dedup: "idempotency_key", Recovery: "event.deliveries"},
+	}, &mcp.Tool{Name: "publish_event", Description: "Publish a terminal experiment state or a short collaboration update to existing matching subscriptions. Do not forward instructions, logs, credentials or webhook data. Do not echo received events."},
 		func(_ context.Context, _ *mcp.CallToolRequest, args publishArgs) (*mcp.CallToolResult, any, error) {
 			ev, err := args.event()
 			if err != nil {
-				return result(map[string]string{"error": err.Error()}, true), nil, nil
+				return operation.Report(result(map[string]string{"code": "INVALID_EVENT", "error": err.Error()}, true), operation.Rejected, "invalid_event", ""), nil, nil
 			}
 			queued := d.Publish(context.Background(), ev)
-			return result(map[string]any{"event_id": ev.ID, "queued": queued}, false), nil, nil
+			receipt := publishReceipt{EventID: ev.ID, Queued: queued}
+			state, evidence := operation.Accepted, "queued"
+			if queued == 0 {
+				state, evidence = operation.Succeeded, "no_new_delivery"
+			}
+			return operation.Report(result(receipt, false), state, evidence, ev.ID), nil, nil
 		})
-	operation.Register(reg, m, operation.Spec{Name: "event.deliveries", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "event_deliveries", Description: "Inspect recent webhook outcomes. HTTP success confirms receipt only. Excludes URLs, signing keys and payloads."},
+	operation.Register(reg, m, operation.Spec{
+		Name: "event.deliveries", Effect: operation.Read, Version: "2",
+		Output: operation.JSON[deliveryHistory]("event_deliveries").WithError("INVALID_LIMIT", "Omit limit or provide a value between 1 and 100."),
+	}, &mcp.Tool{Name: "event_deliveries", Description: "Inspect recent webhook outcomes. HTTP success confirms receipt only. Excludes URLs, signing keys and payloads."},
 		func(_ context.Context, _ *mcp.CallToolRequest, args deliveriesArgs) (*mcp.CallToolResult, any, error) {
 			if args.Limit < 0 || args.Limit > 100 {
-				return result(map[string]string{"error": "limit must be 1-100"}, true), nil, nil
+				return operation.Report(result(map[string]string{"code": "INVALID_LIMIT", "error": "limit must be 1-100"}, true), operation.Rejected, "invalid_limit", ""), nil, nil
 			}
 			if args.Limit == 0 {
 				args.Limit = 20
@@ -88,6 +109,6 @@ func registerEventOperations(m *mcp.Server, reg *operation.Registry, d *events.D
 					out = append(out, records[i])
 				}
 			}
-			return result(map[string]any{"deliveries": out}, false), nil, nil
+			return result(deliveryHistory{Deliveries: out}, false), nil, nil
 		})
 }

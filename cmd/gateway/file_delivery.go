@@ -9,10 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/RinoPaw/Reinor/internal/capability"
+	"github.com/RinoPaw/Reinor/internal/execution"
 	"github.com/RinoPaw/Reinor/internal/fileops"
 	"github.com/RinoPaw/Reinor/internal/operation"
 	"github.com/RinoPaw/Reinor/internal/wire"
@@ -75,66 +75,76 @@ func prepareBatch(input []inlineFile) ([]fileops.File, error) {
 	return files, nil
 }
 
-func fileFailure(err error) *mcp.CallToolResult {
-	return result(map[string]string{"error": err.Error()}, true)
-}
-
 func (h *hub) writeBatch(ctx context.Context, args writeBatchArgs) *mcp.CallToolResult {
 	files, err := prepareBatch(args.Files)
 	if err != nil {
-		return fileFailure(err)
+		return operationFailure(err)
 	}
 	data, err := json.Marshal(files)
 	if err != nil {
-		return fileFailure(err)
+		return operationFailure(err)
 	}
 	r, err := h.fileRequest(ctx, args.DeviceID, wire.Envelope{Type: fileops.Batch, Data: data})
 	if err != nil {
-		return fileFailure(err)
+		return operationFailure(err)
 	}
 	var results []fileops.Result
 	if json.Unmarshal(r.Data, &results) != nil || len(results) != len(files) {
-		return fileFailure(errors.New("invalid batch receipt; check files before retrying"))
+		return operationFailure(errors.New("invalid batch receipt; check files before retrying"))
 	}
 	written := 0
 	for i, receipt := range results {
 		f := files[i]
 		if receipt.Path != f.Path || (receipt.Error == "" && (receipt.SHA256 != f.SHA256 || receipt.Size != int64(len(f.Data)))) {
-			return fileFailure(errors.New("batch receipt mismatch; check files before retrying"))
+			return operationFailure(errors.New("batch receipt mismatch; check files before retrying"))
 		}
 		if receipt.Error == "" {
 			written++
 		}
 	}
-	return result(map[string]any{"written": written, "files": results}, written != len(files))
+	out := result(batchResult{written, results}, written != len(files))
+	if written == 0 {
+		return operation.Report(out, operation.Failed, "no_files_written", "")
+	}
+	if written < len(files) {
+		return operation.Report(out, operation.Failed, "partial_write", "")
+	}
+	return out
 }
 
 func (h *hub) fetchFile(ctx context.Context, args fetchFileArgs) *mcp.CallToolResult {
 	if args.Path == "" || len(args.Path) > 4096 || strings.IndexByte(args.Path, 0) >= 0 {
-		return fileFailure(errors.New("invalid destination path"))
+		return operationFailure(errors.New("invalid destination path"))
 	}
 	if err := fileops.ValidateFetch(args.URL, args.SHA256); err != nil {
-		return fileFailure(err)
+		return operationFailure(err)
 	}
 	request := wire.Envelope{Type: fileops.Fetch, Path: args.Path, Data: []byte(args.URL), SHA256: strings.ToLower(args.SHA256)}
-	r, err := h.dispatch(ctx, args.DeviceID, request, fileops.FetchTimeout+5*time.Second)
+	r, err := h.dispatch(ctx, args.DeviceID, request, fileops.FetchTimeout+execution.ReplyGrace)
 	if err != nil {
-		return fileFailure(err)
+		return operationFailure(err)
 	}
 	if r.Error != "" {
-		return fileFailure(errors.New(r.Error))
+		return operationFailure(errors.New(r.Error))
 	}
 	digest, err := hex.DecodeString(r.SHA256)
 	if r.Type != "file_result" || r.Path != args.Path || r.Size > fileops.MaxFetchBytes ||
 		err != nil || len(digest) != sha256.Size || (request.SHA256 != "" && r.SHA256 != request.SHA256) {
-		return fileFailure(errors.New("invalid fetch receipt; check file before retrying"))
+		return operationFailure(errors.New("invalid fetch receipt; check file before retrying"))
 	}
-	return result(fileops.Result{Path: r.Path, Size: int64(r.Size), SHA256: r.SHA256}, false)
+	return result(verifiedFile{r.Path, r.Size, r.SHA256}, false)
 }
 
 func registerDeliveryTools(m *mcp.Server, h *hub, reg *operation.Registry) {
 	spec := func(name, feature string) operation.Spec {
-		return operation.Spec{Name: name, Effect: operation.Action, Version: "1", Requires: []string{"online", "permanent", feature}}
+		p := dispatchPolicy(execution.File, operation.GatewayKey, "file.inspect")
+		output := batchResponse()
+		if feature == capability.FileFetch {
+			p.DispatchMS = (fileops.FetchTimeout + execution.ReplyGrace).Milliseconds()
+			p.WorkMS = fileops.FetchTimeout.Milliseconds()
+			output = operation.JSON[verifiedFile]("verified_file")
+		}
+		return operation.Spec{Name: name, Execution: p, Output: output, Effect: operation.Action, Version: "1", Requires: []string{"online", "permanent", feature}}
 	}
 	operation.Register(reg, m, spec("file.write_batch", capability.FileBatch), &mcp.Tool{
 		Name:        "write_batch",

@@ -22,8 +22,8 @@ func TestDynamicRegistry(t *testing.T) {
 		calls++
 		return success(args), nil, nil
 	}
-	Register(r, server, Spec{Name: "test.read", Effect: Read, Version: "1"}, &mcp.Tool{Name: "read_sample", Description: "Read sample"}, handler)
-	Register(r, server, Spec{Name: "test.write", Effect: Action, Version: "1"}, &mcp.Tool{Name: "write_sample", Description: "Write sample"}, handler)
+	Register(r, server, Spec{Output: JSON[sampleArgs]("sample"), Name: "test.read", Effect: Read, Version: "1"}, &mcp.Tool{Name: "read_sample", Description: "Read sample"}, handler)
+	Register(r, server, Spec{Output: JSON[sampleArgs]("sample"), Name: "test.write", Effect: Action, Version: "1"}, &mcp.Tool{Name: "write_sample", Description: "Write sample"}, handler)
 	r.Install(server)
 	index := r.Discover(DiscoverArgs{})
 	if len(index) != 2 || index[0].Name != "test.read" || index[0].InputSchema != nil {

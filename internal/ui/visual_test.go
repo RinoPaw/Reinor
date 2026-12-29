@@ -17,6 +17,7 @@ func TestVisualTap(t *testing.T) {
 		taps       int
 	}{
 		{"delayed", "region_changed", 1}, {"unchanged", "VISUAL_TIMEOUT", 1}, {"window", "WINDOW_CHANGED", 1}, {"stale", "STALE_STATE", 0}, {"denied", "INJECTION_DENIED", 1}, {"outside", "INVALID_REGION", 0},
+		{"moved", "DISPLAY_CHANGED", 1}, {"scale", "DISPLAY_CHANGED", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := samplePlan()
@@ -46,7 +47,16 @@ func TestVisualTap(t *testing.T) {
 				if tc.name == "stale" {
 					state = "b" + state[1:]
 				}
-				meta, _ := json.Marshal(map[string]any{"window_id": win, "package": "app", "state": state, "physical_width": 128, "physical_height": 64})
+				origin, dpi := 0, 96
+				if reads > 1 {
+					if tc.name == "moved" {
+						origin = -16
+					}
+					if tc.name == "scale" {
+						dpi = 168
+					}
+				}
+				meta, _ := json.Marshal(map[string]any{"origin_x": origin, "dpi": dpi, "window_id": win, "package": "app", "state": state, "physical_width": 128, "physical_height": 64})
 				m := image.NewGray(image.Rect(0, 0, 64, 32))
 				if reads > 1 {
 					draw.Draw(m, image.Rect(32, 0, 64, 32), image.White, image.Point{}, draw.Src)
@@ -98,5 +108,38 @@ func TestVisualPreflight(t *testing.T) {
 	f.WaitRegion.Left = 63
 	if f.Validate() == nil {
 		t.Fatal("undersized region accepted")
+	}
+}
+
+// A scaled desktop can report 1463x914 logical units for 2560x1600 physical
+// pixels. Sample the same physical patch at 100% and 175% on either monitor.
+func TestPhysicalRegionOnScaledDisplays(t *testing.T) {
+	m := image.NewGray(image.Rect(0, 0, 640, 400))
+	draw.Draw(m, image.Rect(500, 300, 560, 360), image.White, image.Point{}, draw.Src)
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, m, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []int{0, -2560} {
+		for _, dpi := range []int{96, 168} {
+			f := samplePlan()
+			f.Steps = []Step{{Op: "tap", Text: "Next"}}
+			f.WaitRegion = &Region{x + 2048, 1248, x + 2176, 1376}
+			if err := f.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			meta, _ := json.Marshal(map[string]any{"window_id": f.Window, "package": f.Package, "state": f.State, "origin_x": x, "physical_width": 2560, "physical_height": 1600, "dpi": dpi})
+			v, err := frame(context.Background(), f, func(context.Context, Command, []byte) ([]byte, []byte, error) {
+				return meta, b.Bytes(), nil
+			})
+			if err != nil || len(v.samples) == 0 {
+				t.Fatal(err)
+			}
+			for _, sample := range v.samples {
+				if sample < 240 {
+					t.Fatalf("wrong pixel at origin=%d dpi=%d", x, dpi)
+				}
+			}
+		}
 	}
 }

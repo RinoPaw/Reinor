@@ -10,7 +10,7 @@ import (
 
 const (
 	DesktopCapture = "desktop.capture"
-	UI             = "ui.v2"
+	UI             = "ui.v3"
 	Receipt        = "task.receipt.v1"
 	FileV2         = "file.stream.v2"
 	FileBatch      = "file.batch.v1"
@@ -28,10 +28,13 @@ const (
 // Status describes an Agent feature. Available is an observation, not a promise
 // that the desktop will remain available until the next operation.
 type Status struct {
-	ID        string `json:"id"`
-	Supported bool   `json:"supported"`
-	Available bool   `json:"available"`
-	Reason    string `json:"reason,omitempty"`
+	ID         string `json:"id"`
+	Supported  bool   `json:"supported"`
+	Available  bool   `json:"available"`
+	Reason     string `json:"reason,omitempty"`
+	Backend    string `json:"backend,omitempty"`
+	Evidence   string `json:"evidence,omitempty"`
+	VerifiedAt string `json:"verified_at,omitempty"`
 }
 
 func Encode(statuses []Status) ([]byte, error) {

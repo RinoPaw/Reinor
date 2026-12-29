@@ -18,6 +18,8 @@ jobs:
         run: bash tests/deployment-defaults.sh
       - name: Test
         run: go test ./...
+      - name: Exercise an isolated signed Agent and Gateway rollout
+        run: go test -tags integration -count=1 -timeout 180s ./tests -run TestLoopbackRollout
       - name: Vet
         run: go vet ./...
       - name: Build Gateway (Linux)
@@ -30,6 +32,29 @@ jobs:
         run: |
           bash -n deploy/update-gateway.sh
           bash tests/update-gateway.sh
+
+  scoped-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.55.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/browser_e2e.py
+
+  supervised-windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go test -v ./internal/upgrade ./internal/ui -run 'TestWindowPolicyAndEmbeddedBridge|TestDetachedActivation|TestFailedCandidate|TestSignedHTTPSStage'
+      - run: go build ./cmd/agent ./cmd/supervisor
 
   win7-386:
     runs-on: windows-latest
@@ -84,7 +109,7 @@ jobs:
           CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" go build -trimpath -ldflags='-s -w' -o /tmp/reinor-android-arm64 ./cmd/agent
 
       - name: Verify observe and act on a disposable emulator
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         timeout-minutes: 10
         run: bash tests/android/emulator.sh
 

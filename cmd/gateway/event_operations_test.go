@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/RinoPaw/Reinor/internal/events"
+	"github.com/RinoPaw/Reinor/internal/task"
 )
 
 func eventCall(t *testing.T, url, name, kind string, args map[string]any) map[string]any {
@@ -83,6 +84,64 @@ func TestEventProducerValidation(t *testing.T) {
 		a.Key = "run"
 		if _, err := a.event(); err == nil {
 			t.Fatalf("invalid producer input accepted: %+v", a)
+		}
+	}
+}
+
+func TestEventExecutionReceipts(t *testing.T) {
+	server, d, cb := eventsTestServer(t)
+	url := server.URL + "/mcp"
+	check := func(name, method string, args map[string]any) map[string]any {
+		t.Helper()
+		index := testJoinMCP(t, url, "discover", map[string]any{"operation": name})
+		def := index["operations"].([]any)[0].(map[string]any)
+		raw := postRPC(t, url, "tools/call", map[string]any{"name": method, "arguments": map[string]any{"operation": name, "revision": def["revision"], "arguments": args}})
+		return raw["result"].(map[string]any)["structuredContent"].(map[string]any)["execution"].(map[string]any)
+	}
+	args := map[string]any{"source_id": "sender", "name": events.AgentMessage, "idempotency_key": "run-1", "summary": "ready"}
+	if r := check("event.publish", "invoke", args); r["evidence"] != "no_new_delivery" || r["state"] != "succeeded" {
+		t.Fatal(r)
+	}
+	params := map[string]any{"name": events.AgentMessage, "arguments": map[string]any{"source_id": "sender"}, "delivery": map[string]any{"mode": "webhook", "url": cb.server.URL + "/hook", "secret": testSecretValue()}}
+	if reply := postRPC(t, url, "events/subscribe", params); reply["error"] != nil {
+		t.Fatal(reply)
+	}
+	args["idempotency_key"] = "run-2"
+	if r := check("event.publish", "invoke", args); r["state"] != "accepted" || r["recovery"] != "event.deliveries" || r["handle"] == nil {
+		t.Fatal(r)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for len(d.Deliveries()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond * 5)
+	}
+	if len(d.Deliveries()) != 1 {
+		t.Fatal("missing callback receipt")
+	}
+	args["name"] = events.DeviceOnline
+	if r := check("event.publish", "invoke", args); r["state"] != "rejected" || r["error_code"] != "INVALID_EVENT" {
+		t.Fatal(r)
+	}
+	if r := check("event.deliveries", "query", map[string]any{"limit": 101}); r["state"] != "rejected" || r["error_code"] != "INVALID_LIMIT" {
+		t.Fatal(r)
+	}
+}
+
+func TestTaskEventsExcludeUnknownAndCommandOutput(t *testing.T) {
+	h := newHub()
+	var seen []events.Event
+	h.onEvent = func(ev events.Event) { seen = append(seen, ev) }
+	r := task.Record{ID: "task-id", DeviceID: "fixture", Stdout: "private-output", Stderr: "private-output", Error: "private-output"}
+	var exit int32
+	for _, s := range []task.Status{task.Unknown, task.Running, task.Succeeded, task.Failed, task.TimedOut, task.Cancelled} {
+		h.emitTaskTerminal(r, s, &exit)
+	}
+	if len(seen) != 4 || seen[0].Name != events.TaskCompleted {
+		t.Fatal(seen)
+	}
+	for i, ev := range seen {
+		raw, err := json.Marshal(ev)
+		if err != nil || strings.Contains(string(raw), "private-output") || ev.Data["task_id"] != r.ID || (i > 0 && ev.Name != events.TaskFailed) {
+			t.Fatal(ev, err)
 		}
 	}
 }
