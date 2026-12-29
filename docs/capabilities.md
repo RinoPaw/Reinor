@@ -6,7 +6,8 @@ object. Join an object and action with a dot, for example `ui.click`. The
 Both views come from the same registered handlers. Platforms and backend
 versions belong to provider diagnostics.
 
-Filter by `namespace` or `operation` to obtain `input_schema` and `execution`.
+Filter by `namespace` or `operation` to obtain `input_schema`, `output_schema`,
+`errors` and `execution`.
 Include `device_id` for a snapshot of that provider. Only operations that
 depend on a device have a provider state. A Gateway-local operation can work
 while the target device is offline. An update without `device_id` addresses
@@ -24,6 +25,57 @@ alongside the wire feature diagnostics. Feature observations expire after
 five minutes. A new UI measurement on its own cannot renew unrelated
 features. A change to a device's state affects the filtered catalog digest.
 An operation revision covers the contract, including the execution policy.
+
+## Reading an operation contract
+
+For a complete leaf, call `discover` with `{"operation":"file.inspect"}`.
+A namespace filter returns the same level of detail for every matching leaf.
+The unfiltered index keeps the short `output` kind. Its revision covers the
+full contract, including the response schema and the error catalog.
+
+| Field | Meaning |
+|---|---|
+| `name`, `effect` | Use this name as `operation`. Send reads to `query` and actions to `invoke`. |
+| `input_schema` | Schema for the inner `arguments` object. |
+| `output_schema` | JSON Schema for the decoded first text block of a fresh non-error result. |
+| `requires` | Device requirements, omitted if none. |
+| `execution` | Budgets, deduplication and recovery. |
+| `errors` | Object mapping stable execution error codes to short handling advice. |
+
+For example, `file.inspect` requires a device ID and a path. Its output
+schema requires an integer `size` and a string `sha256`. The text block
+contains a JSON string such as the following after decoding.
+
+```json
+{"size":0,"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
+```
+
+Process a response in this order.
+
+1. Read `structuredContent.execution`. On a Gateway duplicate
+   (`structuredContent.duplicate`), only the earlier receipt is available.
+   Browser-side duplicates are separate payload variants under `anyOf`.
+2. Use `execution.state` and `execution.error_code` together. Look up the
+   code in the leaf's `errors` object. For example, `NONZERO_EXIT` can
+   accompany a valid command payload even if `isError` is false. Use
+   `execution.recovery` when present. Raw error text is diagnostic only.
+3. For an MCP error, inspect any available diagnostic text and partial
+   results. For a fresh non-error response, decode `content[0].text`
+   against `output_schema`. The schema describes the business JSON,
+   excluding the MCP envelope and subsequent image blocks. A response may
+   be an array, have nullable values or describe work still in progress.
+4. On `OUTPUT_MISMATCH`, the Gateway discarded an invalid payload and
+   recorded `unknown`. The effect may already have occurred. Check the
+   target before continuing. The Gateway never repeats the action to
+   repair a response.
+
+Registration compiles both schemas. Use `operation.JSON[T]` with a Go
+record for a typed result or declare the portable fields of a platform
+response explicitly. Include known backend codes in the response contract.
+The Gateway records declared codes only. Other errors are classified by
+state as `REJECTED`, `FAILED` or `OUTCOME_UNKNOWN`. Discovery failures
+before selecting a leaf, such as `UNKNOWN_OPERATION` and `STALE_TOOL`,
+are transport-level signals to refresh the catalog.
 
 ## Example
 
@@ -99,6 +151,16 @@ and server-generated handles. The Gateway excludes raw keys, arguments,
 output bytes, URLs and images. Receipts expire after 24 hours. Cleanup is
 lazy on subsequent journal activity. Missing, expired or unreadable records
 cannot prove an action never ran. Use a single Gateway writer per directory.
+
+## Release note for self-describing responses
+
+This Gateway change revises every operation. Refresh the MCP tool list,
+discard cached revisions and rediscover before dispatch. Old revisions
+are rejected before the handler runs. Keep the existing receipt journal
+and resolve outstanding keyed requests with `execution.inspect` before
+issuing new actions. The Agent wire protocol and device enrollment are
+unchanged. Verify a filtered discovery, a successful read, a rejected
+stale revision and recovery of a receipt. The root index stays compact.
 
 ## Breaking upgrade
 

@@ -44,7 +44,7 @@ func (r *Registry) call(ctx context.Context, req *mcp.CallToolRequest, effect Ef
 	if args.Revision != d.Revision {
 		res = success(map[string]any{"code": "STALE_REVISION", "error": "review current definition before resubmitting", "current": d})
 		res.IsError = true
-		res.StructuredContent = envelope{Execution: Receipt{ID: executionID(), Name: d.Name, State: Rejected, Evidence: "STALE_REVISION"}}
+		res.StructuredContent = envelope{Execution: Receipt{ID: executionID(), Name: d.Name, State: Rejected, Evidence: "STALE_REVISION", ErrorCode: "STALE_REVISION"}}
 		return res, nil
 	}
 	inner := *req
@@ -81,7 +81,7 @@ func (r *Registry) Install(server *mcp.Server) {
 	if !r.native {
 		server.AddReceivingMiddleware(r.rejectCachedTools)
 	}
-	mcp.AddTool(server, &mcp.Tool{Name: "discover", Description: "Discover Gateway operations. The index groups actions by object. Filter by namespace or operation for contracts, execution policy and revisions. Device availability is advisory. Use query for read operations and invoke for actions.", Annotations: annotations(true)}, func(_ context.Context, _ *mcp.CallToolRequest, args DiscoverArgs) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "discover", Description: "Discover Gateway operations. The index groups actions by object. Filter by namespace or operation for input_schema, output_schema (first JSON text block), errors (execution.error_code), execution policy and revisions. Device availability is advisory. Use query for read operations and invoke for actions.", Annotations: annotations(true)}, func(_ context.Context, _ *mcp.CallToolRequest, args DiscoverArgs) (*mcp.CallToolResult, any, error) {
 		defs := r.Discover(args)
 		data, _ := json.Marshal(defs)
 		digest := sha256.Sum256(data)

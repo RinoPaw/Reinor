@@ -41,12 +41,13 @@ func executionID() string {
 
 // Receipt carries evidence of progress independently of MCP transport success.
 type Receipt struct {
-	ID       string `json:"execution_id"`
-	Name     string `json:"operation"`
-	State    State  `json:"state"`
-	Evidence string `json:"evidence"`
-	Elapsed  int64  `json:"elapsed_ms"`
-	Recovery string `json:"recovery,omitempty"`
+	ID        string `json:"execution_id"`
+	Name      string `json:"operation"`
+	State     State  `json:"state"`
+	Evidence  string `json:"evidence"`
+	Elapsed   int64  `json:"elapsed_ms"`
+	Recovery  string `json:"recovery,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
 	// Only server-generated handles may be persisted. Never payloads or URLs.
 	Handle string `json:"handle,omitempty"`
 }
@@ -76,7 +77,7 @@ type envelope struct {
 
 func rejected(name, code, msg string) *mcp.CallToolResult {
 	r := failure(code, msg)
-	r.StructuredContent = envelope{Execution: Receipt{ID: executionID(), Name: name, State: Rejected, Evidence: code}}
+	r.StructuredContent = envelope{Execution: Receipt{ID: executionID(), Name: name, State: Rejected, Evidence: code, ErrorCode: code}}
 	return r
 }
 
@@ -124,6 +125,7 @@ func (r *Registry) execute(ctx context.Context, d Definition, requestID any, arg
 			}
 		}
 	}
+	receipt.ErrorCode = d.errorCode(receipt, result)
 	receipt.ID = id
 	receipt.Name = d.Name
 	receipt.Elapsed = time.Since(start).Milliseconds()
@@ -139,6 +141,7 @@ func (r *Registry) execute(ctx context.Context, d Definition, requestID any, arg
 		// The initial claim still prevents a repeat, including after restart.
 		receipt.State, receipt.Evidence = Unknown, "receipt_write_failed"
 		receipt.Recovery = d.Execution.Recovery
+		receipt.ErrorCode = "RECEIPT_WRITE_FAILED"
 		result.Content = append(result.Content, &mcp.TextContent{Text: "Receipt storage failed. Check the outcome before continuing."})
 		result.IsError = true
 	}

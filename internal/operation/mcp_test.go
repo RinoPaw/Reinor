@@ -17,9 +17,9 @@ func TestStableMCPContract(t *testing.T) {
 		handler := func(_ context.Context, _ *mcp.CallToolRequest, args sampleArgs) (*mcp.CallToolResult, any, error) {
 			return success(args), nil, nil
 		}
-		Register(r, server, Spec{Output: "sample", Name: "sample.read", Effect: Read, Version: "1"}, &mcp.Tool{Name: "sample_read", Description: "Read sample"}, handler)
+		Register(r, server, Spec{Output: JSON[sampleArgs]("sample"), Name: "sample.read", Effect: Read, Version: "1"}, &mcp.Tool{Name: "sample_read", Description: "Read sample"}, handler)
 		if version == "2" {
-			Register(r, server, Spec{Output: "sample", Name: "sample.new", Effect: Action, Version: "1"}, &mcp.Tool{Name: "sample_new", Description: "New action"}, handler)
+			Register(r, server, Spec{Output: JSON[sampleArgs]("sample"), Name: "sample.new", Effect: Action, Version: "1"}, &mcp.Tool{Name: "sample_new", Description: "New action"}, handler)
 		}
 		r.Install(server)
 		st, ct := mcp.NewInMemoryTransports()

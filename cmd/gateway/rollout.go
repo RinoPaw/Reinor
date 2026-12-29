@@ -180,7 +180,7 @@ func registerRollout(m *mcp.Server, h *hub, reg *operation.Registry) {
 			_, _ = c.resume(upgrade.Request{ID: s.Release, Confirm: true})
 		}
 	}
-	operation.Register(reg, m, operation.Spec{Name: "update.rollout", Output: "campaign_phase", Execution: operation.Policy{WorkMS: execution.Campaign.Milliseconds(), Dedup: "release", Recovery: "update.rollout"}, Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "update_rollout", Description: "Show fleet rollout progress. With confirm=true, explicitly authorize staging all required Agents and Gateway, applying Agents one at a time and Gateway last. May interrupt services."}, func(_ context.Context, _ *mcp.CallToolRequest, q upgrade.Request) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "update.rollout", Output: operation.JSON[campaign]("campaign_phase").WithError("ROLLED_BACK", "Check rollout progress and active versions."), Execution: operation.Policy{WorkMS: execution.Campaign.Milliseconds(), Dedup: "release", Recovery: "update.rollout"}, Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "update_rollout", Description: "Show fleet rollout progress. With confirm=true, explicitly authorize staging all required Agents and Gateway, applying Agents one at a time and Gateway last. May interrupt services."}, func(_ context.Context, _ *mcp.CallToolRequest, q upgrade.Request) (*mcp.CallToolResult, any, error) {
 		s, e := c.resume(q)
 		if e != nil {
 			return result(map[string]string{"error": e.Error()}, true), nil, nil

@@ -22,17 +22,19 @@ const (
 
 type Definition struct {
 	// Device-specific diagnostics are added to a copy only, outside the operation revision.
-	Details     any                `json:"details,omitempty"`
-	Name        string             `json:"name"`
-	Revision    string             `json:"revision"`
-	Description string             `json:"description"`
-	Effect      Effect             `json:"effect"`
-	Requires    []string           `json:"requires,omitempty"`
-	InputSchema *jsonschema.Schema `json:"input_schema,omitempty"`
-	Provider    Provider           `json:"provider,omitempty"`
-	Output      string             `json:"output"`
-	Execution   *Policy            `json:"execution,omitempty"`
-	Reason      string             `json:"reason,omitempty"`
+	Details      any                `json:"details,omitempty"`
+	Name         string             `json:"name"`
+	Revision     string             `json:"revision"`
+	Description  string             `json:"description"`
+	Effect       Effect             `json:"effect"`
+	Requires     []string           `json:"requires,omitempty"`
+	InputSchema  *jsonschema.Schema `json:"input_schema,omitempty"`
+	OutputSchema *jsonschema.Schema `json:"output_schema,omitempty"`
+	Errors       map[string]string  `json:"errors,omitempty"`
+	Provider     Provider           `json:"provider,omitempty"`
+	Output       string             `json:"output"`
+	Execution    *Policy            `json:"execution,omitempty"`
+	Reason       string             `json:"reason,omitempty"`
 }
 type Provider string
 
@@ -46,7 +48,7 @@ const (
 var leaf = regexp.MustCompile("^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$")
 
 type Spec struct {
-	Output    string
+	Output    Response
 	Execution Policy
 	// Restrict the shared typed request to fields relevant to one leaf.
 	Fields   string
@@ -110,7 +112,7 @@ func Register[T any](r *Registry, server *mcp.Server, spec Spec, tool *mcp.Tool,
 		}
 		schema.Properties["request_id"] = &jsonschema.Schema{Type: "string", Pattern: validKey.String(), Description: "Optional fresh random ID (16..80 URL-safe characters). Reuse with identical arguments for the receipt only. Query execution.inspect within 24 hours."}
 	}
-	if spec.Output == "" {
+	if spec.Output.Kind == "" || spec.Output.Schema == nil {
 		panic("missing output contract: " + spec.Name)
 	}
 	schema.AdditionalProperties = &jsonschema.Schema{Not: &jsonschema.Schema{}}
@@ -118,7 +120,11 @@ func Register[T any](r *Registry, server *mcp.Server, spec Spec, tool *mcp.Tool,
 	if err != nil {
 		panic(err)
 	}
-	d := Definition{Output: spec.Output, Execution: &spec.Execution, Name: spec.Name, Description: tool.Description, Effect: spec.Effect, Requires: spec.Requires, InputSchema: schema}
+	validatedOutput, err := spec.Output.Schema.Resolve(nil)
+	if err != nil {
+		panic(err)
+	}
+	d := Definition{Output: spec.Output.Kind, OutputSchema: spec.Output.Schema, Errors: errorCatalog(spec), Execution: &spec.Execution, Name: spec.Name, Description: tool.Description, Effect: spec.Effect, Requires: spec.Requires, InputSchema: schema}
 	b, err := json.Marshal(struct {
 		Definition
 		Version string
@@ -146,7 +152,13 @@ func Register[T any](r *Registry, server *mcp.Server, spec Spec, tool *mcp.Tool,
 		}
 		// Fingerprint what the typed handler receives. Keep the request key
 		// separate so equivalent representations produce the same fingerprint.
-		return r.execute(ctx, d, obj["request_id"], args, func(c context.Context) (*mcp.CallToolResult, any, error) { return handler(c, req, args) })
+		return r.execute(ctx, d, obj["request_id"], args, func(c context.Context) (*mcp.CallToolResult, any, error) {
+			res, v, err := handler(c, req, args)
+			if err == nil && (res == nil || !res.IsError) && !validPayload(res, validatedOutput) {
+				return Report(failure("OUTPUT_MISMATCH", "unexpected response shape; check target before continuing"), Unknown, "output_mismatch", ""), nil, nil
+			}
+			return res, v, err
+		})
 	}}
 	if r.native {
 		t := *tool
@@ -193,6 +205,8 @@ func (r *Registry) Discover(args DiscoverArgs) []Definition {
 		compact := args.Namespace == "" && args.Operation == ""
 		if compact {
 			d.InputSchema = nil
+			d.OutputSchema = nil
+			d.Errors = nil
 			d.Execution = nil
 		}
 		if resolve != nil && len(d.Requires) > 0 {

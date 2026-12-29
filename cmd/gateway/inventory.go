@@ -161,14 +161,14 @@ func (h *hub) rename(id, name string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.inventory == nil || h.inventory.Devices[id] == nil {
-		return errors.New("unknown permanent device")
+		return &operationError{"DEVICE_NOT_FOUND", "unknown permanent device"}
 	}
 	if name != strings.TrimSpace(name) || name == "" || utf8.RuneCountInString(name) > 64 || strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
 		return errors.New("invalid display name")
 	}
 	for k := range h.known {
 		if k != id && (strings.EqualFold(k, name) || strings.EqualFold(h.name(k), name)) {
-			return errors.New("name already in use")
+			return &operationError{"NAME_IN_USE", "name already in use"}
 		}
 	}
 	d := h.inventory.Devices[id]
@@ -251,13 +251,13 @@ func registerInventory(m *mcp.Server, h *hub, reg *operation.Registry) {
 		ID   string `json:"device_id"`
 		Name string `json:"display_name"`
 	}
-	operation.Register(reg, m, operation.Spec{Name: "device.rename", Output: "device_name", Execution: operation.Policy{Dedup: operation.GatewayKey, Recovery: "device.inspect"}, Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "rename_device", Description: "Set unique online or offline display name. Use original device_id for all commands."}, func(_ context.Context, _ *mcp.CallToolRequest, c change) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "device.rename", Output: operation.JSON[change]("device_name").WithError("DEVICE_NOT_FOUND", "Check device.list.").WithError("NAME_IN_USE", "Choose a unique display name."), Execution: operation.Policy{Dedup: operation.GatewayKey, Recovery: "device.inspect"}, Effect: operation.Action, Version: "1"}, &mcp.Tool{Name: "rename_device", Description: "Set unique online or offline display name. Use original device_id for all commands."}, func(_ context.Context, _ *mcp.CallToolRequest, c change) (*mcp.CallToolResult, any, error) {
 		if e := h.rename(c.ID, c.Name); e != nil {
-			return result(map[string]string{"error": e.Error()}, true), nil, nil
+			return operationFailure(e), nil, nil
 		}
 		return result(c, false), nil, nil
 	})
-	operation.Register(reg, m, operation.Spec{Name: "device.events", Output: "events", Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "device_events", Description: "Recent offline and repeated failure alerts and rename audit history."}, func(_ context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "device.events", Output: operation.JSON[[]event]("events"), Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "device_events", Description: "Recent offline and repeated failure alerts and rename audit history."}, func(_ context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
 		return result(h.events(), false), nil, nil
 	})
 }

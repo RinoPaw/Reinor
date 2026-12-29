@@ -23,7 +23,7 @@ func registerUI(m *mcp.Server, h *hub, reg *operation.Registry) {
 			output = "step_report"
 			p = interactionPolicy(operation.GatewayKey, "ui.observe")
 		}
-		return operation.Spec{Name: name, Execution: p, Output: output, Effect: operation.Action, Version: "4", Requires: requires}
+		return operation.Spec{Name: name, Execution: p, Output: uiResponse(output), Effect: operation.Action, Version: "4", Requires: requires}
 	}
 	operation.Register(reg, m, spec("screen.capture", "screen.capture"), &mcp.Tool{Name: "screen_capture", Description: "Capture an authorized Android or desktop screen as JPEG."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, args ui.Capture) (*mcp.CallToolResult, any, error) {
