@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -80,17 +81,18 @@ func decodeRecord(data []byte) (Record, error) {
 var validID = regexp.MustCompile("^[a-f0-9]{32}$")
 
 type Store struct {
-	mu      sync.Mutex
-	dir     string
-	records map[string]Record
-	cancels map[string]chan struct{}
+	mu       sync.Mutex
+	dir      string
+	records  map[string]Record
+	cancels  map[string]chan struct{}
+	finished map[string]chan struct{}
 }
 
 func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	s := &Store{dir: dir, records: map[string]Record{}, cancels: map[string]chan struct{}{}}
+	s := &Store{dir: dir, records: map[string]Record{}, cancels: map[string]chan struct{}{}, finished: map[string]chan struct{}{}}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -161,6 +163,7 @@ func (s *Store) Begin(r Record) error {
 	}
 	s.records[r.ID] = r
 	s.cancels[r.ID] = make(chan struct{})
+	s.finished[r.ID] = make(chan struct{})
 	return nil
 }
 func (s *Store) Update(id string, status Status, exit *int32, out, stderr, message string) error {
@@ -213,9 +216,30 @@ func (s *Store) commit(r Record, status Status, exit *int32, out, stderr, messag
 	s.records[id] = r
 	if !status.Active() {
 		delete(s.cancels, id)
+		if done := s.finished[id]; done != nil {
+			close(done)
+			delete(s.finished, id)
+		}
 	}
 	return nil
 }
+
+// WaitFinal returns the latest snapshot on completion, loss of contact,
+// or caller timeout. Waiting is independent of task cancellation. Only
+// active tasks have a channel, shared by all observers of that task.
+func (s *Store) WaitFinal(ctx context.Context, id string) (Record, bool) {
+	s.mu.Lock()
+	done := s.finished[id]
+	s.mu.Unlock()
+	if done != nil {
+		select {
+		case <-ctx.Done():
+		case <-done:
+		}
+	}
+	return s.Get(id)
+}
+
 func (s *Store) Get(id string) (Record, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
