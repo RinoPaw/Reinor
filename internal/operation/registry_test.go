@@ -57,6 +57,13 @@ func TestDynamicRegistry(t *testing.T) {
 		{Action, "missing.operation", rev, `{}`, "UNKNOWN_OPERATION"},
 	} {
 		got := call(tc.effect, tc.op, tc.rev, tc.args)
+		if tc.code == "STALE_REVISION" || tc.code == "WRONG_ENTRYPOINT" {
+			reply := got.StructuredContent.(envelope)
+			hint := reply.Output.(map[string]any)
+			if reply.Execution.Recovery != "discover" || reply.Execution.ErrorCode != tc.code || hint["revision"] != rev || hint["entrypoint"] != "invoke" || hint["dispatched"] != false || hint["input_schema"] == nil {
+				t.Fatal(reply)
+			}
+		}
 		if !got.IsError || !strings.Contains(got.Content[0].(*mcp.TextContent).Text, tc.code) {
 			t.Fatalf("expected %s, got %+v", tc.code, got)
 		}

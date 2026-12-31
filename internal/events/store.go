@@ -228,20 +228,6 @@ func (s *Store) List() []*Subscription {
 	return out
 }
 
-// Matching returns subscriptions for an event name whose filters match.
-func (s *Store) Matching(ev Event) []*Subscription {
-	out := []*Subscription{}
-	for _, sub := range s.List() {
-		if sub.Name != ev.Name {
-			continue
-		}
-		if Matches(sub.Arguments, ev) {
-			out = append(out, sub)
-		}
-	}
-	return out
-}
-
 func deliveredKey(subID, eventID string) string { return subID + "\x00" + eventID }
 
 // WasDelivered reports whether an event was already delivered successfully

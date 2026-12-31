@@ -88,10 +88,18 @@ exclude the first connection of each device in a fresh Gateway process.
 Historical last-seen and disconnect times still survive a restart.
 
 Discover `event.publish` and `event.deliveries` on the upgraded Gateway.
-An accepted publication means that a delivery was queued. Use the receipt
-handle as `event_id` to inspect webhook outcomes. A successful call with
-zero new deliveries does not confirm receipt. See [event setup](openai-tunnel-events.md).
-The Agent wire format is unchanged.
+An accepted publication is queued or in flight. Use the receipt handle as
+`event_id` to inspect webhook outcomes. Unmatched publications now fail with
+a specific reason. A previous HTTP success is reported as `already_delivered`.
+Inspect registration counts independently of history. See [event setup](openai-tunnel-events.md).
+
+Rediscover `device.events` for observed disconnect reasons, reconnect downtime
+and session replacements. An initial connection after gateway startup does
+not establish downtime without a recorded disconnect. Filter by `device_id`
+and `limit` (last 50 by default, up to 512, ordered oldest to newest).
+Install the Gateway and Windows Agent together for click feedback. The
+Agent wire format is unchanged. Rediscover operations after upgrade, including
+file and process operations whose device ID guidance changed.
 
 ## Example
 

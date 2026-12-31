@@ -366,10 +366,30 @@ func TestDeliverFilterMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev, _ := NewEvent(DeviceOnline, map[string]any{"device_id": "pc-2", "os": "linux"})
-	if got := len(d.store.Matching(ev)); got != 0 {
-		t.Fatalf("filter mismatch matched %d subscriptions", got)
+	if got := d.Publish(t.Context(), ev); got != (PublishReport{Filtered: 1}) {
+		t.Fatalf("filter mismatch: %+v", got)
 	}
-	_ = sub
+	key := deliveredKey(sub.ID, ev.ID)
+	ev.Data["device_id"] = "pc-1"
+	d.inFlight[key] = true
+	if got := d.Publish(t.Context(), ev); got != (PublishReport{InFlight: 1}) {
+		t.Fatal(got)
+	}
+	delete(d.inFlight, key)
+	expires := d.now()
+	sub.RefreshBefore = &expires
+	if err := d.store.Upsert(sub); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Publish(t.Context(), ev); got != (PublishReport{Expired: 1}) {
+		t.Fatal(got)
+	}
+	counts, _ := d.Diagnostics()
+	for _, row := range counts {
+		if row.Name == DeviceOnline && (row.Unexpired != 0 || row.Expired != 1) {
+			t.Fatal(row)
+		}
+	}
 }
 
 func TestDeliverExpiredSkipped(t *testing.T) {

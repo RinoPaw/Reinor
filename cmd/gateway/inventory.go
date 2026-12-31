@@ -33,11 +33,13 @@ type bucket struct {
 	Total, Failed int
 }
 type event struct {
-	At     time.Time `json:"at"`
-	Device string    `json:"device_id"`
-	Kind   string    `json:"kind"`
-	Before string    `json:"before,omitempty"`
-	After  string    `json:"after,omitempty"`
+	At         time.Time `json:"at"`
+	Device     string    `json:"device_id"`
+	Kind       string    `json:"kind"`
+	Reason     string    `json:"reason,omitempty"`
+	DowntimeMS *int64    `json:"downtime_ms,omitempty"`
+	Before     string    `json:"before,omitempty"`
+	After      string    `json:"after,omitempty"`
 }
 type history struct {
 	OS, Alias          string
@@ -100,15 +102,20 @@ func (h *hub) remember(id, osName string) {
 	}
 }
 func (h *hub) event(id, kind, old, next string) {
+	h.recordEvent(event{Device: id, Kind: kind, Before: old, After: next})
+}
+
+func (h *hub) recordEvent(e event) {
 	i := h.inventory
 	if i == nil {
 		return
 	}
-	i.Events = append(i.Events, event{time.Now().UTC(), id, kind, old, next})
+	e.At = time.Now().UTC()
+	i.Events = append(i.Events, e)
 	if n := len(i.Events); n > 512 {
 		i.Events = i.Events[n-512:]
 	}
-	log.Printf("device_event device=%s kind=%s", id, kind)
+	log.Printf("device_event device=%s kind=%s reason=%s", e.Device, e.Kind, e.Reason)
 }
 func (h *hub) saveInventory() error {
 	i := h.inventory
@@ -238,13 +245,32 @@ func (h *hub) metrics(id string, m map[string]any) {
 		m["success_rate_24h"] = float64(total-bad) / float64(total)
 	}
 }
-func (h *hub) events() []event {
+
+type eventFilter struct {
+	DeviceID string `json:"device_id,omitempty" jsonschema:"Only return events for this exact device ID"`
+	Limit    int    `json:"limit,omitempty" jsonschema:"Recent events in chronological order (default 50, maximum 512)"`
+}
+
+func (h *hub) events(filter eventFilter) []event {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.inventory == nil {
-		return nil
+		return []event{}
 	}
-	return append([]event{}, h.inventory.Events...)
+	limit := filter.Limit
+	if limit == 0 {
+		limit = 50
+	}
+	rows := make([]event, 0)
+	for _, e := range h.inventory.Events {
+		if filter.DeviceID == "" || e.Device == filter.DeviceID {
+			rows = append(rows, e)
+		}
+	}
+	if len(rows) > limit {
+		rows = rows[len(rows)-limit:]
+	}
+	return rows
 }
 func registerInventory(m *mcp.Server, h *hub, reg *operation.Registry) {
 	type change struct {
@@ -257,8 +283,11 @@ func registerInventory(m *mcp.Server, h *hub, reg *operation.Registry) {
 		}
 		return result(c, false), nil, nil
 	})
-	operation.Register(reg, m, operation.Spec{Name: "device.events", Output: operation.JSON[[]event]("events"), Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "device_events", Description: "Recent offline and repeated failure alerts and rename audit history."}, func(_ context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
-		return result(h.events(), false), nil, nil
+	operation.Register(reg, m, operation.Spec{Name: "device.events", Output: operation.JSON[[]event]("events").WithError("INVALID_LIMIT", "Omit limit or request 1 to 512 events."), Effect: operation.Read, Version: "2"}, &mcp.Tool{Name: "device_events", Description: "Recent device connections, disconnect causes, observed downtime, repeated failures and renames."}, func(_ context.Context, _ *mcp.CallToolRequest, args eventFilter) (*mcp.CallToolResult, any, error) {
+		if args.Limit < 0 || args.Limit > 512 {
+			return result(map[string]string{"code": "INVALID_LIMIT", "error": "limit must be 1-512"}, true), nil, nil
+		}
+		return result(h.events(args), false), nil, nil
 	})
 }
 func sortDevices(rows []map[string]any) {

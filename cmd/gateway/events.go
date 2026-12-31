@@ -121,6 +121,7 @@ func eventsRPCError(err error) error {
 func registerEventMethods(m *mcp.Server, d *events.Dispatcher) {
 	m.AddReceivingMiddleware(advertiseEvents)
 	if err := mcp.AddReceivingCustomMethod(m, "events/list", func(_ context.Context, _ *mcp.ServerSession, params *eventsListParams) (*eventsListResult, error) {
+		d.NoteList()
 		if params.Cursor != "" {
 			// All definitions fit on one page.
 			return &eventsListResult{eventResult: eventReply(params), Events: []events.EventDefinition{}}, nil
@@ -130,6 +131,7 @@ func registerEventMethods(m *mcp.Server, d *events.Dispatcher) {
 		panic(err)
 	}
 	if err := mcp.AddReceivingCustomMethod(m, "events/subscribe", func(ctx context.Context, _ *mcp.ServerSession, params *eventsSubscribeParams) (*eventsSubscribeResult, error) {
+		d.NoteSubscribe()
 		req := events.SubscribeRequest{Principal: oauthlocal.Principal(ctx),
 			Name:      params.Name,
 			Arguments: params.Arguments,
@@ -154,6 +156,7 @@ func registerEventMethods(m *mcp.Server, d *events.Dispatcher) {
 		if err != nil {
 			return nil, eventsRPCError(err)
 		}
+		d.NoteRegistered()
 		var refreshBefore *string
 		if sub.RefreshBefore != nil {
 			s := sub.RefreshBefore.UTC().Format(time.RFC3339Nano)

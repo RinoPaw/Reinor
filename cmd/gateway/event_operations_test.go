@@ -38,7 +38,7 @@ func TestExternalEventRoundTrip(t *testing.T) {
 				args["status"] = "succeeded"
 			}
 			publish := func() map[string]any { return eventCall(t, url, "event.publish", "invoke", args) }
-			if got := publish(); got["queued"] != float64(0) {
+			if got := publish(); got["queued"] != float64(0) || got["code"] != "FILTER_MISMATCH" {
 				t.Fatalf("filters ignored: %v", got)
 			}
 			args["source_id"] = "producer-a"
@@ -67,7 +67,7 @@ func TestExternalEventRoundTrip(t *testing.T) {
 				t.Fatal(reply)
 			}
 			args["idempotency_key"] = "run-2"
-			if got := publish(); got["queued"] != float64(0) || cb.count() != 2 {
+			if got := publish(); got["queued"] != float64(0) || got["code"] != "NO_SUBSCRIPTION" || cb.count() != 2 {
 				t.Fatalf("unexpected callback: %v hits=%d", got, cb.count())
 			}
 		})
@@ -99,7 +99,7 @@ func TestEventExecutionReceipts(t *testing.T) {
 		return raw["result"].(map[string]any)["structuredContent"].(map[string]any)["execution"].(map[string]any)
 	}
 	args := map[string]any{"source_id": "sender", "name": events.AgentMessage, "idempotency_key": "run-1", "summary": "ready"}
-	if r := check("event.publish", "invoke", args); r["evidence"] != "no_new_delivery" || r["state"] != "succeeded" {
+	if r := check("event.publish", "invoke", args); r["error_code"] != "NO_SUBSCRIPTION" || r["state"] != "rejected" {
 		t.Fatal(r)
 	}
 	params := map[string]any{"name": events.AgentMessage, "arguments": map[string]any{"source_id": "sender"}, "delivery": map[string]any{"mode": "webhook", "url": cb.server.URL + "/hook", "secret": testSecretValue()}}
@@ -116,6 +116,41 @@ func TestEventExecutionReceipts(t *testing.T) {
 	}
 	if len(d.Deliveries()) != 1 {
 		t.Fatal("missing callback receipt")
+	}
+	if reply := postRPC(t, url, "events/list", map[string]any{}); reply["error"] != nil {
+		t.Fatal(reply)
+	}
+	history := eventCall(t, url, "event.deliveries", "query", map[string]any{"event_id": "missing"})
+	buf, _ := json.Marshal(history)
+	for _, hidden := range []string{"sender", cb.server.URL, testSecretValue(), "callback_url", "secret", "arguments", "ready"} {
+		if strings.Contains(string(buf), hidden) {
+			t.Fatal("unexpected private field in event diagnostics")
+		}
+	}
+	rpc := history["rpc_since_start"].(map[string]any)
+	if rpc["list_calls"] != float64(1) || rpc["subscribe_calls"] != float64(1) || rpc["subscribe_ok"] != float64(1) || len(history["deliveries"].([]any)) != 0 {
+		t.Fatal(history)
+	}
+	found := false
+	for _, raw := range history["registrations"].([]any) {
+		row := raw.(map[string]any)
+		if row["name"] == events.AgentMessage && row["unexpired"] == float64(1) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal(history)
+	}
+	// A retry may briefly race with releasing the in-flight reservation.
+	for {
+		r := check("event.publish", "invoke", args)
+		if r["evidence"] == "already_delivered" && r["state"] == "succeeded" {
+			break
+		}
+		if r["evidence"] != "in_flight" || time.Now().After(deadline) {
+			t.Fatal(r)
+		}
+		time.Sleep(time.Millisecond)
 	}
 	args["name"] = events.DeviceOnline
 	if r := check("event.publish", "invoke", args); r["state"] != "rejected" || r["error_code"] != "INVALID_EVENT" {
