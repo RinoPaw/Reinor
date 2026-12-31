@@ -24,12 +24,18 @@ import (
 
 type submitTaskArgs struct {
 	execArgs
+	WaitMS         int    `json:"wait_ms,omitempty" jsonschema:"Wait up to 0-5000 ms for completion (default 0). A wait timeout returns current state without cancelling the task."`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"Execution deadline in seconds (1-3600; default 300)"`
 	IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"Client-generated unique random key (16-128 bytes), reused only for retries of the same request"`
 }
 type taskIDArgs struct {
 	TaskID string `json:"task_id"`
 }
+type inspectTaskArgs struct {
+	TaskID string `json:"task_id"`
+	WaitMS int    `json:"wait_ms,omitempty" jsonschema:"Wait up to 0-5000 ms for completion (default 0). A wait timeout returns current state without cancelling the task."`
+}
+
 type taskOutputArgs struct {
 	TaskID string `json:"task_id"`
 	Stream string `json:"stream" jsonschema:"stdout or stderr"`
@@ -285,6 +291,25 @@ func (h *hub) reconcile(ctx context.Context, s *task.Store, r task.Record) task.
 	}
 	return r
 }
+
+// Never tie the worker lifetime to an observer or to its response deadline.
+func taskSnapshot(ctx context.Context, s *task.Store, r task.Record, waitMS int) task.Record {
+	if waitMS > 0 && r.Status.Active() {
+		request, stop := dispatchContext(ctx)
+		defer stop()
+		wait, cancel := context.WithTimeout(request, time.Duration(waitMS)*time.Millisecond)
+		defer cancel()
+		if current, ok := s.WaitFinal(wait, r.ID); ok {
+			r = current
+		}
+	}
+	// Initial responses and retries have the same preview limit as inspect.
+	// Retained bytes are available separately via task.output.
+	r.Stdout = r.Stdout[:min(len(r.Stdout), 65536)]
+	r.Stderr = r.Stderr[:min(len(r.Stderr), 65536)]
+	return r
+}
+
 func registerTaskTools(m *mcp.Server, h *hub, s *task.Store, reg *operation.Registry) {
 	operation.Register(reg, m, operation.Spec{Name: "task.output", Output: operation.JSON[taskOutputPage]("output_page").WithError("TASK_NOT_FOUND", "Check task.list."), Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "get_task_output", Description: "Read bounded pages of retained task output as Base64; offsets refer to bytes of retained text."}, func(_ context.Context, _ *mcp.CallToolRequest, args taskOutputArgs) (*mcp.CallToolResult, any, error) {
 		r, ok := s.Get(args.TaskID)
@@ -304,24 +329,26 @@ func registerTaskTools(m *mcp.Server, h *hub, s *task.Store, reg *operation.Regi
 		}
 		return taskResult(r), nil, nil
 	})
-	operation.Register(reg, m, operation.Spec{Name: "task.submit", Output: taskResponse(), Execution: operation.Policy{WorkMS: execution.TaskDefault.Milliseconds(), MaxWorkMS: execution.TaskMax.Milliseconds(), QueueMS: dispatch.QueueWait.Milliseconds(), Dedup: "idempotency_key", Recovery: "task.inspect"}, Effect: operation.Action, Version: "2", Requires: []string{"online", capability.AsyncTask}}, &mcp.Tool{Name: "submit_task", Description: "Start a command on an online task-capable device and return a persistent task ID. Limit 65536 UTF-8 bytes after decoding. Does not retry after disconnect. Runs with the Agent account's privileges."}, func(_ context.Context, _ *mcp.CallToolRequest, args submitTaskArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "task.submit", Output: taskResponse(), Execution: operation.Policy{WorkMS: execution.TaskDefault.Milliseconds(), MaxWorkMS: execution.TaskMax.Milliseconds(), QueueMS: dispatch.QueueWait.Milliseconds(), Dedup: "idempotency_key", Recovery: "task.inspect"}, Effect: operation.Action, Version: "2", Requires: []string{"online", capability.AsyncTask}}, &mcp.Tool{Name: "submit_task", Description: "Start a command and return a persistent task ID. Optional wait_ms waits briefly for completion without cancelling the task. Limit 65536 UTF-8 bytes after decoding. Does not retry after disconnect. Runs with the Agent account's privileges."}, func(ctx context.Context, _ *mcp.CallToolRequest, args submitTaskArgs) (*mcp.CallToolResult, any, error) {
+		if args.WaitMS < 0 || args.WaitMS > 5000 {
+			return operationFailure(&operationError{"INVALID_ARGUMENTS", "wait_ms must be 0-5000"}), nil, nil
+		}
 		r, err := submitTask(h, s, args)
 		if err != nil {
 			return operationFailure(err), nil, nil
 		}
-		return taskResult(r), nil, nil
+		return taskResult(taskSnapshot(ctx, s, r, args.WaitMS)), nil, nil
 	})
-	operation.Register(reg, m, operation.Spec{Name: "task.inspect", Output: taskResponse().WithError("TASK_NOT_FOUND", "Check task.list."), Execution: operation.Policy{Recovery: "task.inspect"}, Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "task_inspect", Description: "Get task status and bounded stdout/stderr snapshots by task ID, including live output."}, func(ctx context.Context, _ *mcp.CallToolRequest, args taskIDArgs) (*mcp.CallToolResult, any, error) {
+	operation.Register(reg, m, operation.Spec{Name: "task.inspect", Output: taskResponse().WithError("TASK_NOT_FOUND", "Check task.list."), Execution: operation.Policy{Recovery: "task.inspect"}, Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "task_inspect", Description: "Get status and bounded stdout/stderr by task ID. Optional wait_ms waits briefly for completion, then returns the latest snapshot."}, func(ctx context.Context, _ *mcp.CallToolRequest, args inspectTaskArgs) (*mcp.CallToolResult, any, error) {
+		if args.WaitMS < 0 || args.WaitMS > 5000 {
+			return operationFailure(&operationError{"INVALID_ARGUMENTS", "wait_ms must be 0-5000"}), nil, nil
+		}
 		r, ok := s.Get(args.TaskID)
 		if !ok {
 			return result(map[string]string{"code": "TASK_NOT_FOUND", "error": "task not found"}, true), nil, nil
 		}
 		r = h.reconcile(ctx, s, r)
-		// Keep the existing response bound; clients use task.output for
-		// retained output beyond the preview.
-		r.Stdout = r.Stdout[:min(len(r.Stdout), 65536)]
-		r.Stderr = r.Stderr[:min(len(r.Stderr), 65536)]
-		return taskResult(r), nil, nil
+		return taskResult(taskSnapshot(ctx, s, r, args.WaitMS)), nil, nil
 	})
 	operation.Register(reg, m, operation.Spec{Name: "task.list", Output: operation.JSON[[]task.Record]("tasks"), Effect: operation.Read, Version: "1"}, &mcp.Tool{Name: "list_tasks", Description: "List recent task metadata, optionally filtered by device."}, func(_ context.Context, _ *mcp.CallToolRequest, args listTaskArgs) (*mcp.CallToolResult, any, error) {
 		if args.Limit == 0 {

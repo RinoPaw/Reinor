@@ -49,6 +49,24 @@ and revisions. Native equivalents remain in dual mode.
 Deploy an updated Gateway and modern Agents before using async tasks.
 Dynamic clients do not need a tool-list refresh.
 
+## Bounded observation
+
+Discover the new revisions of task.submit and task.inspect before calling them.
+Both accept optional wait_ms (integer, 0–5000, default 0). This is a wait
+for a terminal result after the initial submission or inspection, excluding
+transport time, storage and any existing receipt reconciliation. It does
+not set the job deadline or cancel the task. If the task is still active
+when the wait expires, follow its task_id with task.inspect. Check the
+returned status even when the tool call succeeded. Unknown outcomes
+require verification, not a new submission.
+
+Generate an idempotency_key before submission. On loss of the reply, a
+retry using the same device, key, decoded command and timeout may change
+wait_ms without starting another process. Both submit and inspect return
+at most 64 KiB per stream, including retries. Use task.output for exact
+retained bytes. Existing clients omitting wait_ms still return immediately.
+Do not use this option for interactive screen control.
+
 ## Lost final responses
 
 For permanent Agents advertising task.receipt.v1, task.inspect checks unresolved
