@@ -17,7 +17,7 @@ import (
 const maxFileChunk = 128 << 10
 
 type fileStartArgs struct {
-	DeviceID string `json:"device_id" jsonschema:"Enrolled device ID from list_devices"`
+	DeviceID string `json:"device_id" jsonschema:"Enrolled device ID from device.list"`
 	Path     string `json:"path" jsonschema:"Absolute destination path on the device; existing files cannot be overwritten"`
 	Size     uint64 `json:"size" jsonschema:"Exact file size in bytes (maximum 4 GiB)"`
 	SHA256   string `json:"sha256" jsonschema:"SHA-256 hex digest of the complete file"`

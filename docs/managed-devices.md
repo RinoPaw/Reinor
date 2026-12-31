@@ -41,6 +41,14 @@ Each installation has immutable executable slots, an atomic journal, a request f
 
 ## Windows interaction
 
+With Windows UI enabled, an accepted coordinate click or control invocation
+briefly marks the point or control center on the foreground window. The marker
+passes input through, takes no focus and leaves the OS cursor in place. It
+indicates the requested target only. Check the returned state for the outcome.
+Set `REINOR_CLICK_MARKER=0` in the Agent environment to disable it. Scroll,
+text input, keyboard commands and the separate Playwright browser are unaffected.
+The existing Esc and `%LOCALAPPDATA%\Reinor\STOP` checks still apply.
+
 Set `REINOR_WINDOWS_UI=1` in the interactive Agent environment to enable the Windows bridge. Requires desktop access, Windows PowerShell 5.1 and .NET UI Automation. Call `window.list` or `window.wait` with an optional process name in `package`. Select by PID and `window_id`. `window.activate` checks actual focus. `window.capture` uses PrintWindow to return a PNG and rejects failed, minimized or uniform images. It never substitutes a desktop screenshot. Some GPU surfaces cannot be verified. A crop is specified in physical virtual-desktop coordinates with exclusive right/bottom edges. Map an image point x to `origin_x + floor(x * physical_width / width)`, likewise for y. Negative origins are valid.
 
 Use `ui.observe` for fresh state and node references. Call `ui.click`, `ui.input` (ValuePattern) or `ui.key` (HOME, BACK or ENTER). Use `ui.batch` for multiple steps. The bridge reports a bounded foreground tree. A missing control or a provider without a supported action can require a new observation and explicit coordinate action. Use `window.right_click`, `window.double_click` and `window.scroll`, giving PID, window ID, observation state and physical x/y. Scroll delta is signed wheel detents. For a single tap, use wait_region with an absolute physical rectangle. Negative monitor origins are supported. A monitor, window position or DPI change invalidates comparison. An accepted message without a verified transition is unconfirmed. Do not automatically repeat it. Hold Escape or create `%LOCALAPPDATA%\Reinor\STOP` to block further Windows bridge actions. This stop applies to the Windows bridge, not to unrelated command execution. Run `tests/window-fixture.ps1` on an unlocked test desktop. It creates a temporary form, checks a real capture, invokes its button, verifies the new label and rejects the stale request.

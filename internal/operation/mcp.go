@@ -18,6 +18,29 @@ type CallArgs struct {
 	Arguments json.RawMessage `json:"arguments"`
 }
 
+// Give text-only and structured-only clients the same corrective action.
+// Never copy caller arguments into a discovery response or retry a write.
+func rediscover(d Definition, code string) *mcp.CallToolResult {
+	target := "query"
+	if d.Effect == Action {
+		target = "invoke"
+	}
+	hint := map[string]any{
+		"operation": d.Name, "entrypoint": target, "revision": d.Revision,
+		"discover": map[string]string{"operation": d.Name}, "dispatched": false,
+		"input_schema": d.InputSchema,
+	}
+	msg := "Not dispatched. Refresh tools/list if needed, call discover for " + d.Name + ", review the current contract before using " + target + ". Never automatically replay an action."
+	body := map[string]any{"code": code, "error": msg, "recovery": "discover", "output": hint}
+	if code == "STALE_REVISION" {
+		body["current"] = d
+	}
+	res := success(body)
+	res.IsError = true
+	res.StructuredContent = envelope{Execution: Receipt{ID: executionID(), Name: d.Name, State: Rejected, Evidence: code, ErrorCode: code, Recovery: "discover"}, Output: hint}
+	return res
+}
+
 func (r *Registry) call(ctx context.Context, req *mcp.CallToolRequest, effect Effect) (res *mcp.CallToolResult, err error) {
 	var args CallArgs
 	var obj map[string]json.RawMessage
@@ -39,13 +62,10 @@ func (r *Registry) call(ctx context.Context, req *mcp.CallToolRequest, effect Ef
 		log.Printf("dynamic operation=%s effect=%s state=%s", d.Name, effect, state)
 	}()
 	if d.Effect != effect {
-		return rejected(d.Name, "WRONG_ENTRYPOINT", "use the entrypoint matching the operation effect"), nil
+		return rediscover(d, "WRONG_ENTRYPOINT"), nil
 	}
 	if args.Revision != d.Revision {
-		res = success(map[string]any{"code": "STALE_REVISION", "error": "review current definition before resubmitting", "current": d})
-		res.IsError = true
-		res.StructuredContent = envelope{Execution: Receipt{ID: executionID(), Name: d.Name, State: Rejected, Evidence: "STALE_REVISION", ErrorCode: "STALE_REVISION"}}
-		return res, nil
+		return rediscover(d, "STALE_REVISION"), nil
 	}
 	inner := *req
 	params := *req.Params
@@ -65,18 +85,8 @@ func (r *Registry) rejectCachedTools(next mcp.MethodHandler) mcp.MethodHandler {
 					continue
 				}
 				d := entry.definition
-				target := "query"
-				if d.Effect == Action {
-					target = "invoke"
-				}
 				log.Printf("mcp cached_tool operation=%s dispatched=false", d.Name)
-				res := rejected(d.Name, "STALE_TOOL", "Not dispatched. Refresh tools/list, call discover for "+d.Name+", then review its schema and revision before using "+target+".")
-				// Some clients expose only the structured receipt on a tool error.
-				reply := res.StructuredContent.(envelope)
-				reply.Execution.Recovery = "discover"
-				reply.Output = map[string]string{"operation": d.Name, "entrypoint": target}
-				res.StructuredContent = reply
-				return res, nil
+				return rediscover(d, "STALE_TOOL"), nil
 			}
 		}
 		return next(ctx, method, req)

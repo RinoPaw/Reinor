@@ -68,6 +68,7 @@ type agent struct {
 	capObserved     time.Time
 	fileTransfer    bool
 	heartbeatFailed bool
+	closeReason     string // read loop only, consumed by deferred remove
 }
 
 func (a *agent) send(ctx context.Context, frame wire.Envelope) error {
@@ -141,12 +142,24 @@ func (h *hub) register(a *agent) {
 		s.disconnected = time.Now().UTC()
 		s.cause = "session_replaced"
 	}
+	prevSeen := s.seen
 	s.rtt = 0
 	s.seen = time.Now().UTC()
 	h.agents[a.id] = a
 	h.known[a.id] = a.os
 	if a.temporaryID == "" {
 		h.remember(a.id, a.os)
+		e := event{Device: a.id, Kind: "online"}
+		if old != nil {
+			e.Kind, e.Reason = "session_replaced", s.cause
+		} else if !s.disconnected.IsZero() && !s.seen.Before(s.disconnected) {
+			// A gateway restart after a successful reconnect is not another outage.
+			if prevSeen.Before(s.disconnected) || prevSeen.Equal(s.disconnected) {
+				ms := s.seen.Sub(s.disconnected).Milliseconds()
+				e.Kind, e.Reason, e.DowntimeMS = "reconnected", s.cause, &ms
+			}
+		}
+		h.recordEvent(e)
 		h.persist()
 	}
 	h.mu.Unlock()
@@ -166,10 +179,10 @@ func (h *hub) remove(a *agent) {
 	if h.agents[a.id] == a {
 		removed = true
 		delete(h.agents, a.id)
-		if a.temporaryID == "" {
-			h.event(a.id, "offline", "", "")
+		reason = a.closeReason
+		if reason == "" {
+			reason = "transport_closed"
 		}
-		reason = "transport_closed"
 		if s := h.stats[a.id]; s != nil {
 			s.disconnected = time.Now().UTC()
 			s.cause = reason
@@ -177,6 +190,9 @@ func (h *hub) remove(a *agent) {
 				s.cause = "heartbeat_failed"
 				reason = s.cause
 			}
+		}
+		if a.temporaryID == "" {
+			h.recordEvent(event{Device: a.id, Kind: "offline", Reason: reason})
 		}
 	}
 	if a.temporaryID != "" && h.agents[a.id] == nil {
@@ -615,6 +631,15 @@ func (h *hub) serveAgent(w http.ResponseWriter, r *http.Request, token string, j
 	for {
 		typ, data, err = c.Read(ctx)
 		if err != nil {
+			// Record only fixed classes. A close frame's free text is client data.
+			switch websocket.CloseStatus(err) {
+			case websocket.StatusNormalClosure:
+				a.closeReason = "peer_closed"
+			case websocket.StatusGoingAway:
+				a.closeReason = "peer_going_away"
+			case websocket.StatusServiceRestart:
+				a.closeReason = "peer_restart"
+			}
 			return
 		}
 		if typ != websocket.MessageBinary {
@@ -622,6 +647,7 @@ func (h *hub) serveAgent(w http.ResponseWriter, r *http.Request, token string, j
 		}
 		frame, err := wire.Unmarshal(data)
 		if err != nil {
+			a.closeReason = "invalid_frame"
 			return
 		}
 		if frame.Type == "result" || frame.Type == "capture_result" || frame.Type == "capabilities_result" || frame.Type == "file_result" || frame.Type == "task_progress" {
@@ -632,7 +658,7 @@ func (h *hub) serveAgent(w http.ResponseWriter, r *http.Request, token string, j
 
 type noArgs struct{}
 type execArgs struct {
-	DeviceID string `json:"device_id" jsonschema:"Device ID from list_devices"`
+	DeviceID string `json:"device_id" jsonschema:"Device ID from device.list"`
 	Command  string `json:"command" jsonschema:"Native shell command, at most 65536 UTF-8 bytes after optional standard Base64 decoding"`
 	Base64   bool   `json:"base64,omitempty" jsonschema:"Decode the command as standard RFC 4648 Base64 UTF-8 before execution; defaults to false, does not change privileges"`
 }
@@ -658,7 +684,7 @@ func decodeExecuteCommand(args execArgs) (string, error) {
 }
 
 type deviceArgs struct {
-	DeviceID string `json:"device_id" jsonschema:"Device ID from list_devices"`
+	DeviceID string `json:"device_id" jsonschema:"Device ID from device.list"`
 }
 
 func operationFailure(err error) *mcp.CallToolResult {

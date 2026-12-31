@@ -61,10 +61,10 @@ func TestStableMCPContract(t *testing.T) {
 		}
 		raw, err := json.Marshal(stale.StructuredContent)
 		var hint struct {
-			Execution Receipt           `json:"execution"`
-			Output    map[string]string `json:"output"`
+			Execution Receipt        `json:"execution"`
+			Output    map[string]any `json:"output"`
 		}
-		if err != nil || json.Unmarshal(raw, &hint) != nil || hint.Execution.ErrorCode != "STALE_TOOL" || hint.Execution.Recovery != "discover" || hint.Execution.Name != name || hint.Output["entrypoint"] != target {
+		if err != nil || json.Unmarshal(raw, &hint) != nil || hint.Execution.ErrorCode != "STALE_TOOL" || hint.Execution.Recovery != "discover" || hint.Execution.Name != name || hint.Output["entrypoint"] != target || hint.Output["dispatched"] != false || hint.Output["input_schema"] == nil || hint.Output["revision"] == nil || hint.Output["discover"].(map[string]any)["operation"] != name {
 			t.Fatalf("missing rediscovery advice: %s", raw)
 		}
 		index, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "discover", Arguments: map[string]any{}})

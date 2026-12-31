@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,10 +36,11 @@ type Dispatcher struct {
 	// must never be enabled in production.
 	AllowPrivateCallbacks bool
 
-	changes     [32]sync.Mutex
-	mu          sync.Mutex
-	inFlight    map[string]bool
-	maxAttempts int
+	listCalls, subscribeCalls, subscribeOK atomic.Uint64
+	changes                                [32]sync.Mutex
+	mu                                     sync.Mutex
+	inFlight                               map[string]bool
+	maxAttempts                            int
 }
 
 // Option configures a Dispatcher.
@@ -292,29 +294,88 @@ func (d *Dispatcher) Unsubscribe(principal, name string, args map[string]any, ur
 	return d.store.Delete(id)
 }
 
-// Publish reserves each matching delivery before starting background work.
-// The count excludes successful duplicates, expired and in-flight deliveries.
-func (d *Dispatcher) Publish(ctx context.Context, ev Event) int {
-	queued := 0
-	for _, sub := range d.store.Matching(ev) {
-		if sub.Expired(d.now()) {
+// Diagnostics intentionally have no subscriber, URL, filter or payload fields.
+// Registrations are persisted; RPC counts restart with the gateway.
+type RegistrationCount struct {
+	Name      string `json:"name"`
+	Unexpired int    `json:"unexpired"`
+	Expired   int    `json:"expired"`
+}
+type RPCCounters struct {
+	Listed     uint64 `json:"list_calls"`
+	Requested  uint64 `json:"subscribe_calls"`
+	Registered uint64 `json:"subscribe_ok"`
+}
+
+func (d *Dispatcher) NoteList()       { d.listCalls.Add(1) }
+func (d *Dispatcher) NoteSubscribe()  { d.subscribeCalls.Add(1) }
+func (d *Dispatcher) NoteRegistered() { d.subscribeOK.Add(1) }
+
+func (d *Dispatcher) Diagnostics() ([]RegistrationCount, RPCCounters) {
+	now := d.now()
+	totals := make(map[string]RegistrationCount)
+	for _, sub := range d.store.List() {
+		n := totals[sub.Name]
+		if sub.Expired(now) {
+			n.Expired++
+		} else {
+			n.Unexpired++
+		}
+		totals[sub.Name] = n
+	}
+	rows := []RegistrationCount{}
+	for _, def := range SortedDefinitions() {
+		n := totals[def.Name]
+		n.Name = def.Name
+		rows = append(rows, n)
+	}
+	return rows, RPCCounters{Registered: d.subscribeOK.Load(), Requested: d.subscribeCalls.Load(), Listed: d.listCalls.Load()}
+}
+
+type PublishReport struct {
+	Queued    int `json:"queued"`
+	InFlight  int `json:"in_flight"`
+	Delivered int `json:"already_delivered"`
+	Filtered  int `json:"filtered"`
+	Expired   int `json:"expired"`
+}
+
+// Publish partitions same-name registrations from one snapshot. Deliver
+// rechecks authorization, cancellation and expiry before sending each POST.
+func (d *Dispatcher) Publish(ctx context.Context, ev Event) PublishReport {
+	var report PublishReport
+	now := d.now()
+	for _, sub := range d.store.List() {
+		if sub.Name != ev.Name {
+			continue
+		}
+		if sub.Expired(now) {
+			report.Expired++
+			continue
+		}
+		if !Matches(sub.Arguments, ev) {
+			report.Filtered++
 			continue
 		}
 		key := deliveredKey(sub.ID, ev.ID)
 		d.mu.Lock()
-		if d.inFlight[key] || d.store.WasDelivered(sub.ID, ev.ID) {
+		if d.inFlight[key] {
+			report.InFlight++
+		} else if d.store.WasDelivered(sub.ID, ev.ID) {
+			report.Delivered++
+		} else {
+			d.inFlight[key] = true
+			report.Queued++
 			d.mu.Unlock()
+			go func() {
+				defer func() { d.mu.Lock(); delete(d.inFlight, key); d.mu.Unlock() }()
+				d.Deliver(ctx, sub, ev)
+			}()
 			continue
 		}
-		d.inFlight[key] = true
 		d.mu.Unlock()
-		queued++
-		go func() {
-			defer func() { d.mu.Lock(); delete(d.inFlight, key); d.mu.Unlock() }()
-			d.Deliver(ctx, sub, ev)
-		}()
 	}
-	return queued
+	return report
 }
 
 // Deliver synchronously delivers one event to one subscription with

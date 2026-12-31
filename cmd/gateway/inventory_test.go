@@ -29,8 +29,8 @@ func TestInventoryRestart(t *testing.T) {
 		t.Fatal(e)
 	}
 	d := h.list()[0]
-	if d["online"] != false || d["display_name"] != "desktop-7" || d["success_rate_24h"] != 0.25 || d["last_seen"] == nil || len(h.events()) != 3 {
-		t.Fatal(d, h.events())
+	if d["online"] != false || d["display_name"] != "desktop-7" || d["success_rate_24h"] != 0.25 || d["last_seen"] == nil || len(h.events(eventFilter{})) != 4 || h.events(eventFilter{})[1].Kind != "online" || h.events(eventFilter{})[3].Reason != "transport_closed" {
+		t.Fatal(d, h.events(eventFilter{}))
 	}
 	h.inventory.Devices[a.id].Samples[0].Minute -= 1441
 	if h.health(a.id)["success_rate_24h"] != nil {
@@ -68,5 +68,47 @@ func TestReconnectsOnlyCountRegistrationsInThisProcess(t *testing.T) {
 			}
 			h.remove(a)
 		}
+	}
+}
+
+func TestHeartbeatOutageRecoveryAcrossRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inventory")
+	open := func() *hub {
+		h := newHub()
+		if err := h.loadInventory(path, &joinStore{}); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	connect := func(h *hub) *agent {
+		a := &agent{id: "pc", os: "windows", done: make(chan struct{})}
+		h.register(a)
+		return a
+	}
+	h := open()
+	a := connect(h)
+	a.heartbeatFailed = true
+	h.remove(a)
+	h = open()
+	connect(h)
+	got := h.events(eventFilter{})
+	if len(got) != 3 || got[1].Kind != "offline" || got[1].Reason != "heartbeat_failed" || got[2].Kind != "reconnected" || got[2].Reason != got[1].Reason || got[2].DowntimeMS == nil || *got[2].DowntimeMS < 0 {
+		t.Fatal(got)
+	}
+	h = open()
+	connect(h)
+	if got := h.events(eventFilter{}); len(got) != 4 || got[3].Kind != "online" || got[3].DowntimeMS != nil {
+		t.Fatal(got)
+	}
+}
+
+func TestDeviceEventFilterBeforeLimit(t *testing.T) {
+	h := newHub()
+	h.inventory = &inventory{Events: []event{{Device: "one", Kind: "online"}, {Device: "one", Kind: "offline"}, {Device: "two", Kind: "online"}}}
+	if got := h.events(eventFilter{DeviceID: "one", Limit: 1}); len(got) != 1 || got[0].Kind != "offline" {
+		t.Fatal(got)
+	}
+	if got := h.events(eventFilter{DeviceID: "missing"}); got == nil || len(got) != 0 {
+		t.Fatal(got)
 	}
 }

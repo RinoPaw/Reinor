@@ -19,7 +19,13 @@ Revision is an opaque SHA-256 of the definition and a handler semantics
 version. Copy it verbatim from discover. Change Spec.Version when semantics
 change without a schema/description change. Unknown operations and stale
 revisions fail without invoking the handler. Rediscover and reconsider the
-operation before retrying; never automatically retry side effects.
+operation before retrying. Never automatically retry side effects.
+
+When a cached native tool, stale revision or wrong entrypoint is rejected,
+read `execution.error_code` and `output`. Both text and structured results
+include the correct entrypoint, a discovery filter, live revision, input schema
+and `dispatched: false`. Use `discover` with the filter before another call.
+Refresh the plugin tool list if the client has no dynamic tools.
 
 Arguments are JSON objects validated against the operation schema, with
 additional top-level properties rejected. Results retain the native MCP

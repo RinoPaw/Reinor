@@ -12,8 +12,10 @@ function HashText($text){
 }
 try{
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing,System.Windows.Forms
-Add-Type -TypeDefinition @'
+Add-Type -ReferencedAssemblies System.Drawing,System.Windows.Forms -TypeDefinition @'
 using System;
+using System.Drawing;
+using System.Windows.Forms;
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
 public class Native {
@@ -68,6 +70,61 @@ public class Native {
   var lp=Pack(pt);bool right=op=="right_click";
   if(!PostMessage(target,right?516:513,new IntPtr(right?2:1),lp)||!PostMessage(target,right?517:514,IntPtr.Zero,lp))return false;
   return op!="double_click"||(PostMessage(target,515,new IntPtr(1),lp)&&PostMessage(target,514,IntPtr.Zero,lp));
+ }
+}
+
+// Post-dispatch feedback only. This window has no controls, captures no
+// input and never moves the system cursor. Dispose before the next snapshot.
+public sealed class ClickMarker : Form {
+ const int Transparent=0x20, ToolWindow=0x80, Layered=0x80000, NoActivate=0x08000000;
+ int radius=7;
+ protected override bool ShowWithoutActivation { get { return true; } }
+ protected override CreateParams CreateParams {
+  get {
+   var p=base.CreateParams;
+   p.ExStyle |= Transparent|ToolWindow|Layered|NoActivate;
+   return p;
+  }
+ }
+ public ClickMarker(){
+  FormBorderStyle=FormBorderStyle.None;
+  ShowInTaskbar=false;
+  StartPosition=FormStartPosition.Manual;
+  AutoScaleMode=AutoScaleMode.None;
+  BackColor=TransparencyKey=Color.Magenta;
+  TopMost=true;
+  DoubleBuffered=true;
+ }
+ protected override void OnPaint(PaintEventArgs e){
+  var g=e.Graphics;
+  g.TranslateTransform(ClientSize.Width/2,ClientSize.Height/2);
+  g.ScaleTransform(ClientSize.Width/56f,ClientSize.Height/56f);
+  using(var edge=new Pen(Color.White,4))
+  using(var ring=new Pen(Color.FromArgb(0,138,189),2)){
+   g.DrawEllipse(edge,-radius,-radius,2*radius,2*radius);
+   g.DrawEllipse(ring,-radius,-radius,2*radius,2*radius);
+   Point[] arrow={new Point(0,0),new Point(4,20),new Point(8,14),new Point(14,23),new Point(18,20),new Point(12,11),new Point(20,10)};
+   g.DrawPolygon(edge,arrow);
+   g.FillPolygon(Brushes.MidnightBlue,arrow);
+  }
+ }
+ public static void Pulse(IntPtr h,int owner,int x,int y){
+  if(Native.GetForegroundWindow()!=h || Native.Owner(h)!=owner || !Native.Ready())return;
+  Native.Rect b;
+  if(!Native.GetWindowRect(h,out b)||x<b.L||x>=b.R||y<b.T||y>=b.B)return;
+  int half=28*Math.Min(384,Math.Max(96,Native.Scale(h)))/96;
+  using(var marker=new ClickMarker()){
+   marker.Bounds=new Rectangle(x-half,y-half,half*2,half*2);
+   marker.Show();
+   var t=System.Diagnostics.Stopwatch.StartNew();
+   do {
+    if(Native.GetForegroundWindow()!=h || !Native.Ready())break;
+    marker.radius=7+Math.Min(15,(int)t.ElapsedMilliseconds/12);
+    marker.Refresh();
+    Application.DoEvents();
+    System.Threading.Thread.Sleep(16);
+   } while(t.ElapsedMilliseconds<190);
+  }
  }
 }
 '@
@@ -176,6 +233,7 @@ function Snapshot{
  return $view
 }
 $before=Snapshot
+$point=$null
 $watch=[Diagnostics.Stopwatch]::StartNew()
 if($q.op -ne 'observe'){
  if(!$q.window_id -or ($before.state -cne $q.expected_state -and $before.state -cne $q.state)){Fail 'STALE_STATE'}
@@ -188,6 +246,7 @@ if($q.op -ne 'observe'){
  }elseif($null -ne $q.x){
  if($null -eq $q.y -or $q.op -notin 'tap','scroll','right_click','double_click'){Fail 'UNSUPPORTED_POINTER'}
  if(![Native]::PointAction($h,$ownerId,$q.x,$q.y,$q.op,[int]$q.delta)){Fail 'INJECTION_REJECTED'}
+ if($q.op -ne 'scroll'){$point=@($q.x,$q.y)}
  }else{
  $targets=@($before.nodes|Where-Object {(!$q.ref -or $_.ref -ceq $q.ref) -and (!$q.text -or $_.text -ceq $q.text) -and (!$q.resource_id -or $_.resource_id -ceq $q.resource_id) -and (!$q.class -or $_.class -ceq $q.class) -and (!$q.editable -or $_.editable) -and (!$q.focused -or $_.focused)})
  if($targets.Count -ne 1 -or !$targets[0].enabled){Fail 'TARGET_NOT_UNIQUE'}
@@ -199,11 +258,18 @@ if($q.op -ne 'observe'){
  elseif($a.Current.ClassName -match '^(Button$|WindowsForms[0-9]+\.BUTTON\.)' -and $a.Current.NativeWindowHandle){
  if(![Native]::Button($h,$ownerId,[IntPtr]$a.Current.NativeWindowHandle)){Fail 'INJECTION_REJECTED'}
  }else{Fail 'INVOKE_UNAVAILABLE'}
+ $b=$targets[0].bounds
+ $point=@((($b[0]+$b[2])/2),(($b[1]+$b[3])/2))
  }
  elseif($q.op -eq 'input'){$a.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($q.value)}
  else{Fail 'UNSUPPORTED_ACTION'}
  }
  $script:accepted=$true
+ # Feedback cannot change acceptance or initiate a retry.
+ if($point -and $env:REINOR_CLICK_MARKER -ne '0'){
+  CheckStop
+  try{[ClickMarker]::Pulse($h,$ownerId,$point[0],$point[1])}catch{}
+ }
 }
 $timeout=if($q.wait_ms){$q.wait_ms}elseif($accepted){2000}else{0}
 do{
